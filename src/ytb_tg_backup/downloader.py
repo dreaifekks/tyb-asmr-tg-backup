@@ -504,7 +504,9 @@ class Downloader:
         max_bytes: int,
         *,
         force_audio: bool = False,
+        output_dir: Path | None = None,
     ) -> DownloadResult:
+        output_dir = output_dir or file_path.parent
         needs_audio_derivative = (
             force_audio and file_path.suffix.lower() not in TELEGRAM_AUDIO_EXTENSIONS
         )
@@ -515,7 +517,7 @@ class Downloader:
             return DownloadResult(file_path=file_path, file_size=file_path.stat().st_size)
 
         if needs_audio_derivative:
-            copied = self._copy_audio_for_upload(file_path, max_bytes)
+            copied = self._copy_audio_for_upload(file_path, max_bytes, output_dir)
             if copied is not None:
                 return copied
 
@@ -526,7 +528,7 @@ class Downloader:
             dir=file_path.parent,
         ) as temp_dir:
             for candidate_bitrate in _bitrate_candidates(bitrate):
-                output = file_path.with_name(f"{file_path.stem}.tg{candidate_bitrate}k.m4a")
+                output = output_dir / f"{file_path.stem}.tg{candidate_bitrate}k.m4a"
                 temporary_output = Path(temp_dir) / f"audio-{candidate_bitrate}k.m4a"
                 cmd = [
                     ffmpeg,
@@ -572,25 +574,55 @@ class Downloader:
         without reducing quality when it already fits within the aggregate album
         budget, then segmented on media boundaries with ffmpeg stream copy.
         """
-        aggregate_limit = max_bytes * max_parts
-        prepared = self.shrink_audio_for_upload(
-            file_path,
-            aggregate_limit,
-            force_audio=True,
-        )
+        # The audio is prepared apart from earlier upload files, so a split
+        # removes only what it produced.
+        with tempfile.TemporaryDirectory(
+            prefix=".tg-audio-prepare-",
+            dir=file_path.parent,
+        ) as prepare_dir:
+            prepared = self.shrink_audio_for_upload(
+                file_path,
+                max_bytes * max_parts,
+                force_audio=True,
+                output_dir=Path(prepare_dir),
+            )
+            parts = self._split_prepared_audio(
+                prepared,
+                max_bytes,
+                max_parts=max_parts,
+                output_dir=file_path.parent,
+            )
+            if parts:
+                return parts
+            if prepared.file_path.parent != Path(prepare_dir):
+                return [prepared]
+            # A single file is uploaded as-is, so it stays beside the media.
+            output = file_path.with_name(prepared.file_path.name)
+            os.replace(prepared.file_path, output)
+            return [DownloadResult(file_path=output, file_size=prepared.file_size)]
+
+    def _split_prepared_audio(
+        self,
+        prepared: DownloadResult,
+        max_bytes: int,
+        *,
+        max_parts: int,
+        output_dir: Path,
+    ) -> list[DownloadResult]:
+        """Cut prepared audio into parts within the limits, or return none."""
         if prepared.file_size <= max_bytes:
-            return [prepared]
+            return []
         ffmpeg = self.config.download.ffmpeg
         if not ffmpeg or max_parts < 2:
-            return [prepared]
+            return []
 
         duration = self._duration_seconds(prepared.file_path)
         if duration <= 0:
-            return [prepared]
+            return []
         target_bytes = max(1, int(max_bytes * 0.9))
         target_parts = max(2, math.ceil(prepared.file_size / target_bytes))
         if target_parts > max_parts:
-            return [prepared]
+            return []
 
         # AAC/MP4 durations commonly include a trailing encoder-delay packet.
         # A small margin avoids producing an otherwise empty N+1 segment.
@@ -640,14 +672,14 @@ class Downloader:
                 parts = sorted(temp_path.glob(f"part-*{suffix}"))
                 parts = [part for part in parts if part.stat().st_size > 0]
                 if not parts:
-                    return [prepared]
+                    return []
 
                 largest = max(part.stat().st_size for part in parts)
                 if len(parts) <= max_parts and largest <= max_bytes:
                     results: list[DownloadResult] = []
                     total = len(parts)
                     for index, part in enumerate(parts, start=1):
-                        output = prepared.file_path.with_name(
+                        output = output_dir / (
                             f"{prepared.file_path.stem}.tgpart{index:02d}-of-{total:02d}{suffix}"
                         )
                         os.replace(part, output)
@@ -657,9 +689,6 @@ class Downloader:
                                 file_size=output.stat().st_size,
                             )
                         )
-                    if prepared.file_path != file_path:
-                        # Only the parts are uploaded and tracked.
-                        prepared.file_path.unlink()
                     return results
                 if (
                     len(parts) == max_parts + 1
@@ -678,15 +707,16 @@ class Downloader:
             max_bytes,
             max_parts,
         )
-        return [prepared]
+        return []
 
     def _copy_audio_for_upload(
         self,
         file_path: Path,
         max_bytes: int,
+        output_dir: Path,
     ) -> DownloadResult | None:
         """Extract an M4A-compatible audio stream without another lossy encode."""
-        output = file_path.with_name(f"{file_path.stem}.tgaudio.m4a")
+        output = output_dir / f"{file_path.stem}.tgaudio.m4a"
         with tempfile.TemporaryDirectory(
             prefix=".tg-audio-copy-",
             dir=output.parent,

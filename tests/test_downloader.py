@@ -258,6 +258,54 @@ class DownloaderHelpersTest(unittest.TestCase):
             )
             self.assertEqual(len(results), 3)
 
+    def test_split_keeps_an_upload_audio_file_from_an_earlier_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            config_path = tmp_path / "config.toml"
+            config_path.write_text(f'[app]\ndata_dir = "{tmp_path}"')
+            downloader = Downloader(load_config(config_path), logging.getLogger("test"))
+            media_path = tmp_path / "recording.mp4"
+            media_path.write_bytes(b"video")
+            earlier_upload = tmp_path / "recording.tgaudio.m4a"
+            earlier_upload.write_bytes(b"earlier")
+
+            def complete_commands(command, **_kwargs):
+                output = str(command[-1])
+                if "%03d" in output:
+                    for index in range(3):
+                        Path(output.replace("%03d", f"{index:03d}")).write_bytes(b"p" * 9)
+                else:
+                    Path(output).write_bytes(b"a" * 25)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with mock.patch.object(
+                downloader,
+                "_duration_seconds",
+                return_value=90,
+            ), mock.patch(
+                "ytb_tg_backup.downloader.subprocess.run",
+                side_effect=complete_commands,
+            ):
+                results = downloader.split_audio_for_upload(
+                    media_path,
+                    max_bytes=10,
+                    max_parts=3,
+                )
+
+            self.assertEqual(earlier_upload.read_bytes(), b"earlier")
+            self.assertEqual(
+                sorted(path.name for path in tmp_path.iterdir()),
+                sorted(
+                    [
+                        "config.toml",
+                        "recording.mp4",
+                        "recording.tgaudio.m4a",
+                        *(result.file_path.name for result in results),
+                    ]
+                ),
+            )
+            self.assertEqual(len(results), 3)
+
     def test_oversize_stream_copy_falls_back_to_aac_encoding(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
