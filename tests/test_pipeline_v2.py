@@ -450,40 +450,44 @@ class PipelineV2Test(unittest.TestCase):
                 telegram.upload.assert_called_once()
 
     def test_sent_delivery_waits_for_lease_recovery_when_uncertain_write_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            service, media_id = self._service_with_media(Path(tmp), "locked-uncertain")
-            self.addCleanup(service.store.close)
-            artifact_path = Path(tmp) / "locked-uncertain.m4a"
-            artifact_path.write_bytes(b"audio")
-            downloader = self._downloader(artifact_path)
+        for failure in (
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+            TelegramUploadError("upload timed out", code="timeout", uncertain=True),
+        ):
+            with self.subTest(failure=type(failure).__name__), tempfile.TemporaryDirectory() as tmp:
+                service, media_id = self._service_with_media(Path(tmp), "locked-uncertain")
+                self.addCleanup(service.store.close)
+                artifact_path = Path(tmp) / "locked-uncertain.m4a"
+                artifact_path.write_bytes(b"audio")
+                downloader = self._downloader(artifact_path)
 
-            def upload(*_args, before_commit, **_kwargs):
-                before_commit()
-                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+                def upload(*_args, before_commit, **_kwargs):
+                    before_commit()
+                    raise failure
 
-            telegram = mock.Mock()
-            telegram.upload.side_effect = upload
+                telegram = mock.Mock()
+                telegram.upload.side_effect = upload
 
-            self.assertEqual(self._run_one(service, downloader, telegram, owner="download"), 1)
-            with mock.patch.object(
-                service.store,
-                "mark_job_uncertain",
-                side_effect=sqlite3.OperationalError("database is locked"),
-            ):
-                self.assertEqual(self._run_one(service, downloader, telegram, owner="delivery"), 1)
+                self.assertEqual(self._run_one(service, downloader, telegram, owner="download"), 1)
+                with mock.patch.object(
+                    service.store,
+                    "mark_job_uncertain",
+                    side_effect=sqlite3.OperationalError("database is locked"),
+                ):
+                    self.assertEqual(self._run_one(service, downloader, telegram, owner="delivery"), 1)
 
-            service.store.conn.execute(
-                "UPDATE jobs SET lease_until='2000-01-01T00:00:00+00:00' "
-                "WHERE media_id=? AND job_type='telegram_delivery'",
-                (media_id,),
-            )
-            service.store.recover_stale_jobs()
-            row = service.store.conn.execute(
-                "SELECT state, reason_code FROM jobs WHERE media_id=? AND job_type='telegram_delivery'",
-                (media_id,),
-            ).fetchone()
-            self.assertEqual(tuple(row), ("uncertain", "delivery_uncertain"))
-            telegram.upload.assert_called_once()
+                service.store.conn.execute(
+                    "UPDATE jobs SET lease_until='2000-01-01T00:00:00+00:00' "
+                    "WHERE media_id=? AND job_type='telegram_delivery'",
+                    (media_id,),
+                )
+                service.store.recover_stale_jobs()
+                row = service.store.conn.execute(
+                    "SELECT state, reason_code FROM jobs WHERE media_id=? AND job_type='telegram_delivery'",
+                    (media_id,),
+                ).fetchone()
+                self.assertEqual(tuple(row), ("uncertain", "delivery_uncertain"))
+                telegram.upload.assert_called_once()
 
     def test_only_a_generated_upload_thumbnail_ages_out_with_process_files(self):
         for ffmpeg, expected_candidates in (("ffmpeg", 1), ("", 0)):

@@ -1513,7 +1513,7 @@ class BackupService:
         except TelegramUploadError as exc:
             message = self._safe_error(exc)
             if exc.uncertain:
-                store.mark_job_uncertain(job, error=message)
+                self._mark_sent_delivery_uncertain(store, job, exc)
             elif exc.retry_after is not None:
                 store.defer_job(
                     job,
