@@ -657,9 +657,6 @@ class Downloader:
                                 file_size=output.stat().st_size,
                             )
                         )
-                    if prepared.file_path != file_path:
-                        # Only the parts are uploaded and tracked.
-                        prepared.file_path.unlink()
                     return results
                 if (
                     len(parts) == max_parts + 1

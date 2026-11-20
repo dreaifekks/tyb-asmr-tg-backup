@@ -12,6 +12,7 @@ from unittest import mock
 from ytb_tg_backup.config import load_config
 from ytb_tg_backup.downloader import (
     DownloadCancelled,
+    DownloadResult,
     Downloader,
     _bitrate_candidates,
     _looks_like_thumbnail,
@@ -214,7 +215,7 @@ class DownloaderHelpersTest(unittest.TestCase):
                 ],
             )
 
-    def test_split_removes_the_intermediate_audio_it_produced(self):
+    def test_split_keeps_an_upload_audio_file_from_an_earlier_delivery(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             config_path = tmp_path / "config.toml"
@@ -222,6 +223,8 @@ class DownloaderHelpersTest(unittest.TestCase):
             downloader = Downloader(load_config(config_path), logging.getLogger("test"))
             media_path = tmp_path / "recording.mp4"
             media_path.write_bytes(b"video")
+            earlier_upload = tmp_path / "recording.tgaudio.m4a"
+            earlier_upload.write_bytes(b"earlier")
 
             def complete_commands(command, **_kwargs):
                 output = str(command[-1])
@@ -246,17 +249,40 @@ class DownloaderHelpersTest(unittest.TestCase):
                     max_parts=3,
                 )
 
-            self.assertEqual(
-                sorted(path.name for path in tmp_path.iterdir()),
-                sorted(
-                    [
-                        "config.toml",
-                        "recording.mp4",
-                        *(result.file_path.name for result in results),
-                    ]
-                ),
-            )
             self.assertEqual(len(results), 3)
+            self.assertTrue(earlier_upload.exists())
+
+    def test_split_uploads_small_audio_from_a_read_only_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            config_path = tmp_path / "config.toml"
+            config_path.write_text(f'[app]\ndata_dir = "{tmp_path}"')
+            downloader = Downloader(load_config(config_path), logging.getLogger("test"))
+            media_dir = tmp_path / "media"
+            media_dir.mkdir()
+            media_path = media_dir / "recording.m4a"
+            media_path.write_bytes(b"audio")
+            media_dir.chmod(0o555)
+            try:
+                with mock.patch(
+                    "ytb_tg_backup.downloader.subprocess.run",
+                    side_effect=AssertionError("ffmpeg started"),
+                ):
+                    results = downloader.split_audio_for_upload(
+                        media_path,
+                        max_bytes=1000,
+                    )
+            finally:
+                media_dir.chmod(0o755)
+
+            self.assertEqual(
+                results,
+                [DownloadResult(file_path=media_path, file_size=5)],
+            )
+            self.assertEqual(
+                [path.name for path in media_dir.iterdir()],
+                ["recording.m4a"],
+            )
 
     def test_oversize_stream_copy_falls_back_to_aac_encoding(self):
         with tempfile.TemporaryDirectory() as tmp:
