@@ -766,6 +766,44 @@ enabled = true
                     0,
                 )
 
+    def test_round_is_discarded_when_its_cursor_was_reset_in_flight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.toml"
+            config_path.write_text(f'[app]\ndata_dir = "{tmp}"\n')
+            config = load_config(config_path)
+            config.sources.path.write_text(
+                'version = 1\nsource_filter = ""\n\n'
+                '[[origins]]\nid = "asmr"\nprovider = "youtube"\n'
+                'kind = "uploads"\nname = "ASMR"\nexternal_id = "UC123"\n'
+                'bootstrap = "all"\n'
+            )
+            service = BackupService(config)
+            self.addCleanup(service.close)
+            service.initialize()
+            service.store.record_origin_poll_success("asmr", cursor="before-backfill")
+            origin = service.store.list_origins()[0]
+
+            def discover(polled, _checkpoint):
+                # Apply `latest`, then request a backfill: the origin ends up
+                # unchanged, but its cursor was cleared.
+                other = Store(config.db_path)
+                try:
+                    other.upsert_origin(replace(polled, bootstrap="latest"), managed_by="catalog")
+                    other.upsert_origin(polled, managed_by="catalog")
+                finally:
+                    other.close()
+                return DiscoveryResult(items=[], cursor="after-old-round")
+
+            adapter = mock.Mock()
+            adapter.discover.side_effect = discover
+            with mock.patch.object(service.sources, "get", return_value=adapter):
+                service._poll_origin(
+                    origin,
+                    *service._compiled_source_filter(service.store),
+                )
+
+            self.assertIsNone(service.store.get_origin_checkpoint("asmr"))
+
     def test_source_filter_defaults_to_case_insensitive_asmr(self):
         source_match_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">

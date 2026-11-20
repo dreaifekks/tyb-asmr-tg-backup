@@ -318,10 +318,11 @@ class BackupService:
     ) -> None:
         active_store = store or self.store
         active_sources = sources or self.sources
+        checkpoint = active_store.get_origin_checkpoint(origin.id)
         try:
             result = active_sources.get(origin.provider, origin.kind).discover(
                 origin,
-                active_store.get_origin_checkpoint(origin.id),
+                checkpoint,
             )
         except SourceError as exc:
             if not self._origin_poll_configuration_is_current(
@@ -396,6 +397,7 @@ class BackupService:
                 active_store,
                 origin,
                 source_filter_pattern,
+                checkpoint,
             ):
                 self.logger.info(
                     "discarded stale origin poll result after configuration change "
@@ -1638,8 +1640,9 @@ class BackupService:
         store: Store,
         polled_origin: Origin,
         source_filter_pattern: str | None,
+        checkpoint: str | None,
     ) -> bool:
-        """Whether the origin and filter a round decided with are unchanged."""
+        """Whether the origin, filter and cursor a round used are unchanged."""
         current = next(
             (origin for origin in store.list_origins() if origin.id == polled_origin.id),
             None,
@@ -1647,6 +1650,7 @@ class BackupService:
         return (
             current == polled_origin
             and self._compiled_source_filter(store)[0] == source_filter_pattern
+            and store.get_origin_checkpoint(polled_origin.id) == checkpoint
         )
 
     def _has_enabled_live_origin(self, store: Store, media_id: int) -> bool:
