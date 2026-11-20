@@ -1531,7 +1531,7 @@ class BackupService:
             if sending_marked:
                 # Telegram may already have accepted the message; only an
                 # explicit TelegramUploadError rejection may be retried.
-                store.mark_job_uncertain(job, error=self._safe_error(exc))
+                self._mark_sent_delivery_uncertain(store, job, exc)
             elif isinstance(
                 exc,
                 (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError),
@@ -1560,12 +1560,20 @@ class BackupService:
             # The remote side effect already succeeded. Never turn a local
             # persistence failure into an automatic resend.
             self.logger.exception("could not persist successful Telegram delivery job=%s", job.id)
-            try:
-                store.mark_job_uncertain(job, error=self._safe_error(exc))
-            except Exception:
-                # If the database/lease is still unavailable, stale recovery
-                # sees phase=sending and moves the job to uncertain.
-                self.logger.exception("could not mark delivery uncertain job=%s", job.id)
+            self._mark_sent_delivery_uncertain(store, job, exc)
+
+    def _mark_sent_delivery_uncertain(
+        self,
+        store: Store,
+        job: ClaimedJob,
+        exc: Exception,
+    ) -> None:
+        try:
+            store.mark_job_uncertain(job, error=self._safe_error(exc))
+        except Exception:
+            # Leave the job running: once its lease expires, stale recovery
+            # sees phase=sending and moves it to uncertain.
+            self.logger.exception("could not mark delivery uncertain job=%s", job.id)
 
     def _fail_unexpected(self, store: Store, job: ClaimedJob, exc: Exception) -> None:
         self.logger.exception("job failed unexpectedly id=%s type=%s", job.id, job.job_type)
