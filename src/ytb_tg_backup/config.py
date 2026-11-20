@@ -10,7 +10,6 @@ from urllib.parse import urlsplit
 
 from .extension_state import load_managed_extension_state, merge_extension_tables
 from .models import Origin
-from .youtube import youtube_channel_feed_url
 
 
 @dataclass(frozen=True)
@@ -34,11 +33,6 @@ class FeedConfig:
     name: str
     url: str
     enabled: bool = True
-
-
-@dataclass(frozen=True)
-class RsshubConfig:
-    base_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -201,10 +195,8 @@ class ExtensionsConfig:
 @dataclass(frozen=True)
 class Config:
     path: Path
-    rsshub: RsshubConfig
     channels: list[ChannelConfig]
     app: AppConfig
-    feeds: list[FeedConfig]
     download: DownloadConfig
     storage: StorageConfig
     telegram: TelegramConfig
@@ -266,9 +258,6 @@ def load_config(path: str | Path) -> Config:
         log_level=str(app_raw.get("log_level", "INFO")),
     )
 
-    rsshub_raw = raw.get("rsshub", {})
-    rsshub = RsshubConfig(base_url=str(rsshub_raw.get("base_url", "")).rstrip("/"))
-
     channels = [
         ChannelConfig(
             id=str(item["id"]),
@@ -289,8 +278,6 @@ def load_config(path: str | Path) -> Config:
         )
         for item in raw.get("feeds", [])
     ]
-    feeds = list(raw_feeds)
-    feeds.extend(_expand_channel_feeds(rsshub, channels))
 
     download_raw = raw.get("download", {})
     provider_profiles = _load_download_profiles(download_raw.get("provider_profiles", {}))
@@ -539,10 +526,8 @@ def load_config(path: str | Path) -> Config:
 
     return Config(
         path=config_path,
-        rsshub=rsshub,
         channels=channels,
         app=app,
-        feeds=feeds,
         download=download,
         storage=storage,
         telegram=telegram,
@@ -866,23 +851,3 @@ def _load_download_profiles(raw_profiles: dict[str, Any]) -> dict[str, DownloadP
             ),
         )
     return profiles
-
-
-def expand_channel_feeds(rsshub: RsshubConfig, channels: list[ChannelConfig], prefix: str = "") -> list[FeedConfig]:
-    feeds: list[FeedConfig] = []
-    for channel in channels:
-        routes = [route.strip("/") for route in channel.routes if route.strip("/")]
-        route_label = f" ({','.join(routes)})" if routes else ""
-        feeds.append(
-            FeedConfig(
-                id=f"{prefix}{channel.id}",
-                name=f"{channel.name}{route_label}",
-                url=youtube_channel_feed_url(channel.channel_id),
-                enabled=channel.enabled,
-            )
-        )
-    return feeds
-
-
-def _expand_channel_feeds(rsshub: RsshubConfig, channels: list[ChannelConfig]) -> list[FeedConfig]:
-    return expand_channel_feeds(rsshub, channels)

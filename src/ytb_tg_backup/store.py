@@ -3407,11 +3407,6 @@ class Store:
             self.conn.rollback()
             raise
 
-    def delete_origin(self, origin_id: str) -> bool:
-        cursor = self.conn.execute("DELETE FROM origins WHERE id = ?", (origin_id,))
-        self.conn.commit()
-        return cursor.rowcount > 0
-
     def origin_has_items(
         self,
         origin_id: str,

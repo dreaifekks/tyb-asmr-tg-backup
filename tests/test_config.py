@@ -8,7 +8,7 @@ from ytb_tg_backup.config import load_config
 
 
 class ConfigTest(unittest.TestCase):
-    def test_channels_expand_to_youtube_official_feed(self):
+    def test_channels_become_youtube_upload_origins(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
             path.write_text(
@@ -25,11 +25,12 @@ enabled = true
             config = load_config(path)
 
         self.assertEqual(len(config.channels), 1)
-        self.assertEqual([feed.id for feed in config.feeds], ["asmr"])
-        self.assertEqual([feed.name for feed in config.feeds], ["ASMR (channel,live)"])
         self.assertEqual(
-            [feed.url for feed in config.feeds],
-            ["https://www.youtube.com/feeds/videos.xml?channel_id=UC123"],
+            [
+                (origin.id, origin.provider, origin.kind, origin.external_id)
+                for origin in config.origins
+            ],
+            [("asmr", "youtube", "uploads", "UC123")],
         )
         self.assertEqual(config.app.poll_interval_seconds, 1800)
         self.assertEqual(
