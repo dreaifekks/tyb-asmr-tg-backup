@@ -392,7 +392,11 @@ class BackupService:
         # Commit the whole round with its cursor, so an interrupted first
         # round cannot look like a completed initial seed.
         with active_store.write_transaction():
-            if not self._origin_poll_configuration_is_current(active_store, origin):
+            if not self._origin_poll_round_is_current(
+                active_store,
+                origin,
+                source_filter_pattern,
+            ):
                 self.logger.info(
                     "discarded stale origin poll result after configuration change "
                     "origin=%s provider=%s",
@@ -1628,6 +1632,22 @@ class BackupService:
             )
         except (SourceError, ValueError):
             return False
+
+    def _origin_poll_round_is_current(
+        self,
+        store: Store,
+        polled_origin: Origin,
+        source_filter_pattern: str | None,
+    ) -> bool:
+        """Whether the origin and filter a round decided with are unchanged."""
+        current = next(
+            (origin for origin in store.list_origins() if origin.id == polled_origin.id),
+            None,
+        )
+        return (
+            current == polled_origin
+            and self._compiled_source_filter(store)[0] == source_filter_pattern
+        )
 
     def _has_enabled_live_origin(self, store: Store, media_id: int) -> bool:
         media_origin_ids = {

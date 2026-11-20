@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -11,7 +12,7 @@ from unittest import mock
 from ytb_tg_backup.config import load_config
 from ytb_tg_backup.control import ControlApiError
 from ytb_tg_backup.extension_api import HttpResponse
-from ytb_tg_backup.models import MediaCandidate, Origin
+from ytb_tg_backup.models import DiscoveryResult, MediaCandidate, Origin
 from ytb_tg_backup.service import BackupService
 from ytb_tg_backup.source_filter import SOURCE_FILTER_STATE_KEY
 from ytb_tg_backup.store import Store
@@ -708,6 +709,62 @@ enabled = true
                 """
             ).fetchall()
             self.assertEqual([row[0] for row in jobs], ["latest1"])
+
+    def test_round_is_discarded_when_its_origin_or_filter_changes_in_flight(self):
+        def backfill(store: Store, origin: Origin) -> None:
+            store.upsert_origin(replace(origin, bootstrap="all"), managed_by="catalog")
+
+        def clear_filter(store: Store, _origin: Origin) -> None:
+            store.set_bot_state(SOURCE_FILTER_STATE_KEY, "")
+
+        for change in (backfill, clear_filter):
+            with self.subTest(change=change.__name__), tempfile.TemporaryDirectory() as tmp:
+                config_path = Path(tmp) / "config.toml"
+                config_path.write_text(f'[app]\ndata_dir = "{tmp}"\n')
+                config = load_config(config_path)
+                config.sources.path.write_text(
+                    'version = 1\nsource_filter = "ASMR"\n\n'
+                    '[[origins]]\nid = "asmr"\nprovider = "youtube"\n'
+                    'kind = "uploads"\nname = "ASMR"\nexternal_id = "UC123"\n'
+                )
+                service = BackupService(config)
+                self.addCleanup(service.close)
+                service.initialize()
+                origin = service.store.list_origins()[0]
+
+                def discover(polled, _checkpoint):
+                    other = Store(config.db_path)
+                    try:
+                        change(other, polled)
+                    finally:
+                        other.close()
+                    return DiscoveryResult(
+                        items=[
+                            MediaCandidate(
+                                provider="youtube",
+                                content_kind="video",
+                                external_id="video00001",
+                                title="Sleep stream",
+                                url="https://www.youtube.com/watch?v=video00001",
+                                published_at=None,
+                            )
+                        ],
+                        cursor="after-first-round",
+                    )
+
+                adapter = mock.Mock()
+                adapter.discover.side_effect = discover
+                with mock.patch.object(service.sources, "get", return_value=adapter):
+                    service._poll_origin(
+                        origin,
+                        *service._compiled_source_filter(service.store),
+                    )
+
+                self.assertIsNone(service.store.get_origin_checkpoint("asmr"))
+                self.assertEqual(
+                    service.store.conn.execute("SELECT COUNT(*) FROM origin_items").fetchone()[0],
+                    0,
+                )
 
     def test_source_filter_defaults_to_case_insensitive_asmr(self):
         source_match_xml = b"""<?xml version="1.0" encoding="UTF-8"?>

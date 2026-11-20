@@ -1744,7 +1744,10 @@ class TwitchLiveServiceTest(unittest.TestCase):
             )
 
             with mock.patch.object(service.sources, "get", return_value=adapter):
-                service._poll_origin(vod_origin, None, None)
+                service._poll_origin(
+                    vod_origin,
+                    *service._compiled_source_filter(service.store),
+                )
 
             rows = service.store.conn.execute(
                 """
@@ -1793,7 +1796,10 @@ class TwitchLiveServiceTest(unittest.TestCase):
 
             adapter.discover.side_effect = switch_mode_during_discovery
             with mock.patch.object(service.sources, "get", return_value=adapter):
-                service._poll_origin(polled_origin, None, None)
+                service._poll_origin(
+                    polled_origin,
+                    *service._compiled_source_filter(service.store),
+                )
 
             self.assertEqual(
                 service.store.conn.execute(
@@ -1837,7 +1843,10 @@ class TwitchLiveServiceTest(unittest.TestCase):
 
             adapter.discover.side_effect = switch_mode_then_fail
             with mock.patch.object(service.sources, "get", return_value=adapter):
-                service._poll_origin(polled_origin, None, None)
+                service._poll_origin(
+                    polled_origin,
+                    *service._compiled_source_filter(service.store),
+                )
 
             self.assertTrue(service.store.origin_poll_due(polled_origin.id))
             checkpoint = service.store.conn.execute(
@@ -2421,7 +2430,10 @@ class TwitchLiveServiceTest(unittest.TestCase):
             )
 
             with mock.patch.object(service.sources, "get", return_value=adapter):
-                service._poll_origin(vod_origin, None, None)
+                service._poll_origin(
+                    vod_origin,
+                    *service._compiled_source_filter(service.store),
+                )
 
             vod_media = service.store.conn.execute(
                 """
