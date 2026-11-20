@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -8,7 +9,7 @@ import unittest
 from unittest import mock
 
 from ytb_tg_backup.config import load_config
-from ytb_tg_backup.downloader import DownloadCancelled, DownloadResult, ProbeResult
+from ytb_tg_backup.downloader import DownloadCancelled, DownloadResult, Downloader, ProbeResult
 from ytb_tg_backup.models import MediaCandidate, Origin
 from ytb_tg_backup.service import BackupService
 from ytb_tg_backup.store import Store
@@ -447,6 +448,50 @@ class PipelineV2Test(unittest.TestCase):
                 ).fetchone()
                 self.assertEqual(tuple(row), expected)
                 telegram.upload.assert_called_once()
+
+    def test_only_a_generated_upload_thumbnail_ages_out_with_process_files(self):
+        for ffmpeg, expected_candidates in (("ffmpeg", 1), ("", 0)):
+            with self.subTest(ffmpeg=ffmpeg), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                service, media_id = self._service_with_media(root, "cover-video")
+                self.addCleanup(service.store.close)
+                service.config = replace(
+                    service.config,
+                    download=replace(service.config.download, ffmpeg=ffmpeg),
+                )
+                provider_dir = service.config.download_dir / "youtube"
+                provider_dir.mkdir(parents=True, exist_ok=True)
+                artifact_path = provider_dir / "cover-video.m4a"
+                artifact_path.write_bytes(b"audio")
+                source_cover = provider_dir / "cover-video.jpg"
+                source_cover.write_bytes(b"cover")
+                downloader = self._downloader(artifact_path)
+                downloader.prepare_thumbnail_for_upload.side_effect = Downloader(
+                    service.config,
+                    service.logger,
+                ).prepare_thumbnail_for_upload
+                telegram = mock.Mock()
+                telegram.upload.return_value = 901
+
+                def convert(command, **_kwargs):
+                    Path(command[-1]).write_bytes(b"small")
+                    return subprocess.CompletedProcess(command, 0, "", "")
+
+                with mock.patch(
+                    "ytb_tg_backup.downloader.subprocess.run",
+                    side_effect=convert,
+                ):
+                    self.assertEqual(self._run_one(service, downloader, telegram, owner="download"), 1)
+                    self.assertEqual(self._run_one(service, downloader, telegram, owner="delivery"), 1)
+
+                later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+                self.assertEqual(
+                    [
+                        candidate["media_id"]
+                        for candidate in service.store.list_process_retention_candidates(later)
+                    ],
+                    [media_id] * expected_candidates,
+                )
 
     def test_video_delivery_keeps_video_master_instead_of_deriving_audio(self):
         with tempfile.TemporaryDirectory() as tmp:

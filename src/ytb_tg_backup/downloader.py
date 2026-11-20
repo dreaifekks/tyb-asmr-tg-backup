@@ -58,6 +58,13 @@ class DownloadResult:
     attempt_order: int | None = None
 
 
+@dataclass(frozen=True)
+class UploadThumbnail:
+    path: Path
+    # True when the file was converted for upload rather than reused as-is.
+    derived: bool
+
+
 class DownloadCancelled(RuntimeError):
     def __init__(
         self,
@@ -650,6 +657,9 @@ class Downloader:
                                 file_size=output.stat().st_size,
                             )
                         )
+                    if prepared.file_path != file_path:
+                        # Only the parts are uploaded and tracked.
+                        prepared.file_path.unlink()
                     return results
                 if (
                     len(parts) == max_parts + 1
@@ -724,14 +734,14 @@ class Downloader:
             os.replace(temporary_output, output)
         return DownloadResult(file_path=output, file_size=output.stat().st_size)
 
-    def prepare_thumbnail_for_upload(self, video_id: str, *, provider: str | None = None) -> Path | None:
+    def prepare_thumbnail_for_upload(self, video_id: str, *, provider: str | None = None) -> UploadThumbnail | None:
         source = self._find_thumbnail_file(video_id, provider=provider)
         if source is None:
             return None
         ffmpeg = self.config.download.ffmpeg
         if not ffmpeg:
             if source.suffix.lower() in {".jpg", ".jpeg"} and source.stat().st_size < TELEGRAM_THUMBNAIL_MAX_BYTES:
-                return source
+                return UploadThumbnail(source, derived=False)
             return None
 
         output = source.with_name(f"{source.stem}.tgthumb.jpg")
@@ -763,7 +773,7 @@ class Downloader:
                 self.logger.warning("thumbnail conversion failed path=%s error=%s", source, exc)
                 return None
             if output.exists() and output.stat().st_size < TELEGRAM_THUMBNAIL_MAX_BYTES:
-                return output
+                return UploadThumbnail(output, derived=True)
         self.logger.warning("thumbnail too large after conversion path=%s", output)
         return None
 

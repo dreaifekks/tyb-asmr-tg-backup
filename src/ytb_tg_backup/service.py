@@ -1435,16 +1435,18 @@ class BackupService:
                     )
                     if part_no == 0:
                         upload_artifact_id = derived_id
-            thumbnail_path = downloader.prepare_thumbnail_for_upload(
+            thumbnail = downloader.prepare_thumbnail_for_upload(
                 str(media["external_id"]),
                 provider=str(media["provider"]),
             )
-            if thumbnail_path is not None:
+            thumbnail_path = thumbnail.path if thumbnail is not None else None
+            if thumbnail is not None:
                 store.record_artifact(
                     job.media_id,
                     role="thumbnail",
-                    path=thumbnail_path,
-                    size_bytes=thumbnail_path.stat().st_size,
+                    path=thumbnail.path,
+                    size_bytes=thumbnail.path.stat().st_size,
+                    metadata={"delivery_derivative": True} if thumbnail.derived else None,
                 )
             feed_name = store.primary_origin_name(job.media_id)
             duration_seconds: float | None = None

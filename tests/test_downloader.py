@@ -214,6 +214,50 @@ class DownloaderHelpersTest(unittest.TestCase):
                 ],
             )
 
+    def test_split_removes_the_intermediate_audio_it_produced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            config_path = tmp_path / "config.toml"
+            config_path.write_text(f'[app]\ndata_dir = "{tmp_path}"')
+            downloader = Downloader(load_config(config_path), logging.getLogger("test"))
+            media_path = tmp_path / "recording.mp4"
+            media_path.write_bytes(b"video")
+
+            def complete_commands(command, **_kwargs):
+                output = str(command[-1])
+                if "%03d" in output:
+                    for index in range(3):
+                        Path(output.replace("%03d", f"{index:03d}")).write_bytes(b"p" * 9)
+                else:
+                    Path(output).write_bytes(b"a" * 25)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with mock.patch.object(
+                downloader,
+                "_duration_seconds",
+                return_value=90,
+            ), mock.patch(
+                "ytb_tg_backup.downloader.subprocess.run",
+                side_effect=complete_commands,
+            ):
+                results = downloader.split_audio_for_upload(
+                    media_path,
+                    max_bytes=10,
+                    max_parts=3,
+                )
+
+            self.assertEqual(
+                sorted(path.name for path in tmp_path.iterdir()),
+                sorted(
+                    [
+                        "config.toml",
+                        "recording.mp4",
+                        *(result.file_path.name for result in results),
+                    ]
+                ),
+            )
+            self.assertEqual(len(results), 3)
+
     def test_oversize_stream_copy_falls_back_to_aac_encoding(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
