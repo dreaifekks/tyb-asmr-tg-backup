@@ -1384,6 +1384,7 @@ class BackupService:
         master_path = Path(str(artifact["path"]))
         upload_paths = [master_path]
         upload_artifact_id = int(artifact["id"])
+        sending_marked = False
         try:
             prepared_parts: list[DownloadResult] = []
             if self.config.telegram.media_type == "audio":
@@ -1473,7 +1474,6 @@ class BackupService:
                         master_path,
                         exc_info=True,
                     )
-            sending_marked = False
 
             def before_commit() -> None:
                 nonlocal sending_marked
@@ -1521,13 +1521,23 @@ class BackupService:
                     retry_seconds=self.config.app.retry_seconds,
                 )
             return
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as exc:
-            store.fail_job(
-                job,
-                reason_code="transcode_failed",
-                error=self._safe_error(exc),
-                retry_seconds=self.config.app.retry_seconds,
-            )
+        except Exception as exc:
+            if sending_marked:
+                # Telegram may already have accepted the message; only an
+                # explicit TelegramUploadError rejection may be retried.
+                store.mark_job_uncertain(job, error=self._safe_error(exc))
+            elif isinstance(
+                exc,
+                (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError),
+            ):
+                store.fail_job(
+                    job,
+                    reason_code="transcode_failed",
+                    error=self._safe_error(exc),
+                    retry_seconds=self.config.app.retry_seconds,
+                )
+            else:
+                raise
             return
         try:
             store.complete_delivery(

@@ -418,6 +418,36 @@ class PipelineV2Test(unittest.TestCase):
             telegram.upload.assert_called_once()
             service.store.close()
 
+    def test_unexpected_error_after_sending_began_never_requeues_delivery(self):
+        for began_sending, expected in (
+            (True, ("uncertain", "delivery_uncertain")),
+            (False, ("retry", "unexpected_error")),
+        ):
+            with self.subTest(began_sending=began_sending), tempfile.TemporaryDirectory() as tmp:
+                service, media_id = self._service_with_media(Path(tmp), "decode-failure")
+                self.addCleanup(service.store.close)
+                artifact_path = Path(tmp) / "decode-failure.m4a"
+                artifact_path.write_bytes(b"audio")
+                downloader = self._downloader(artifact_path)
+
+                def upload(*_args, before_commit, **_kwargs):
+                    if began_sending:
+                        before_commit()
+                    raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+                telegram = mock.Mock()
+                telegram.upload.side_effect = upload
+
+                self.assertEqual(self._run_one(service, downloader, telegram, owner="download"), 1)
+                self.assertEqual(self._run_one(service, downloader, telegram, owner="delivery"), 1)
+
+                row = service.store.conn.execute(
+                    "SELECT state, reason_code FROM jobs WHERE media_id=? AND job_type='telegram_delivery'",
+                    (media_id,),
+                ).fetchone()
+                self.assertEqual(tuple(row), expected)
+                telegram.upload.assert_called_once()
+
     def test_video_delivery_keeps_video_master_instead_of_deriving_audio(self):
         with tempfile.TemporaryDirectory() as tmp:
             service, _ = self._service_with_media(Path(tmp), "twitch-video")
