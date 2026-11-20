@@ -263,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "extensions":
         try:
-            extension_config_path = _extension_command_config_path(args.config)
+            extension_config_path = _resolve_config_path(args.config)
             if args.extensions_action == "enable":
                 result = enable_extension(
                     args.extension,
@@ -347,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "sources":
         try:
-            config = load_config(args.config or "config.toml")
+            config = load_config(_resolve_config_path(args.config))
             _configure_logging(config.app.log_level)
 
             if args.sources_action == "path":
@@ -402,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
         except (ExtensionError, OSError, sqlite3.Error, TypeError, ValueError) as exc:
             parser.error(str(exc))
 
-    config = load_config(args.config or "config.toml")
+    config = load_config(_resolve_config_path(args.config))
     _configure_logging(config.app.log_level)
 
     if args.command == "status":
@@ -457,7 +457,8 @@ def _add_late_config(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", default=argparse.SUPPRESS, help="Path to TOML config")
 
 
-def _extension_command_config_path(value: str | None) -> Path:
+def _resolve_config_path(value: str | None) -> Path:
+    """Use --config, else ./config.toml, else the path setup writes."""
     if value:
         return Path(value).expanduser()
     local = Path("config.toml")

@@ -144,8 +144,8 @@ asmr-tg-backup sources list \
   --config ~/.config/asmr-tg-backup/config.toml
 ```
 
-CLI 在没有 `--config` 时会查找当前目录的 `config.toml`。使用其他主配置时替换上面的
-路径。也可以先编辑另一份文件，再用下面的命令校验并原子替换当前目录：
+没有 `--config` 时，CLI 优先使用当前目录的 `config.toml`，没有就用
+`~/.config/asmr-tg-backup/config.toml`。使用其他主配置时替换上面的路径。也可以先编辑另一份文件，再用下面的命令校验并原子替换当前目录：
 
 ```bash
 asmr-tg-backup sources validate \

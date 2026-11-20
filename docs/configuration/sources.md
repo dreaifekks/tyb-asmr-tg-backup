@@ -164,8 +164,9 @@ asmr-tg-backup sources list \
   --config ~/.config/asmr-tg-backup/config.toml
 ```
 
-The CLI otherwise looks for `config.toml` in the current directory. Replace
-the path above when using another main config. You can also prepare another
+Without `--config`, the CLI uses `config.toml` in the current directory when
+it exists, otherwise `~/.config/asmr-tg-backup/config.toml`. Replace the path
+above when using another main config. You can also prepare another
 file and atomically replace the active catalog:
 
 ```bash

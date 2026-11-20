@@ -1,6 +1,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from importlib import resources
 import io
+import os
 from pathlib import Path
 import signal
 import tempfile
@@ -64,6 +65,34 @@ class CliTest(unittest.TestCase):
             self.assertEqual(config.db_path.read_bytes(), before)
             self.assertEqual(config.db_path.stat().st_mode, mode)
             self.assertFalse(config.sources.path.exists())
+
+    def test_commands_without_config_use_the_setup_default_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = root / "home" / "config.toml"
+            config_path.parent.mkdir()
+            config_path.write_text(f'[app]\ndata_dir = "{root / "data"}"\n')
+            workdir = root / "work"
+            workdir.mkdir()
+            previous_cwd = Path.cwd()
+            os.chdir(workdir)
+            self.addCleanup(os.chdir, previous_cwd)
+
+            for command, expected in (
+                (["status"], "counts: none\n"),
+                (["sources", "path"], f"{config_path.parent / 'sources.toml'}\n"),
+            ):
+                with self.subTest(command=command):
+                    output = io.StringIO()
+                    with (
+                        mock.patch(
+                            "ytb_tg_backup.cli.default_config_path",
+                            return_value=config_path,
+                        ),
+                        redirect_stdout(output),
+                    ):
+                        self.assertEqual(main(command), 0)
+                    self.assertTrue(output.getvalue().startswith(expected))
 
     def test_version_does_not_load_config(self):
         output = io.StringIO()
@@ -302,7 +331,7 @@ class CliTest(unittest.TestCase):
                 exit_code = main(["sources", "path", "--config", str(config.path)])
 
             self.assertEqual(exit_code, 0)
-            load_runtime_config.assert_called_once_with(str(config.path))
+            load_runtime_config.assert_called_once_with(config.path)
             store_type.assert_not_called()
             manager_type.assert_not_called()
             service_type.assert_not_called()
