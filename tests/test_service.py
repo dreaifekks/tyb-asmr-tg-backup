@@ -260,7 +260,7 @@ backup_retention_hours = 0
                 service.close()
 
         store_factory.assert_called_once_with(service.config.db_path)
-        worker_store.initialize.assert_called_once_with()
+        worker_store.initialize.assert_not_called()
         worker_store.close.assert_called_once_with()
         self.assertEqual(events, ["sweep", ("wait", 3600)])
         self.assertEqual(stop_event.events, [("wait", 3600)])

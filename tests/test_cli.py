@@ -94,6 +94,24 @@ class CliTest(unittest.TestCase):
                         self.assertEqual(main(command), 0)
                     self.assertTrue(output.getvalue().startswith(expected))
 
+    def test_runtime_commands_prepare_the_store_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.toml"
+            config_path.write_text(f'[app]\ndata_dir = "{tmp}"\n')
+            for command in (["process"], ["poll"]):
+                with self.subTest(command=command):
+                    with mock.patch.object(
+                        Store,
+                        "initialize",
+                        autospec=True,
+                        side_effect=Store.initialize,
+                    ) as initialize:
+                        self.assertEqual(
+                            main([*command, "--config", str(config_path)]),
+                            0,
+                        )
+                    self.assertEqual(initialize.call_count, 1)
+
     def test_version_does_not_load_config(self):
         output = io.StringIO()
         with (

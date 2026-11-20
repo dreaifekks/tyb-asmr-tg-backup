@@ -416,6 +416,11 @@ class Store:
             pass
 
     def initialize(self) -> None:
+        """Migrate the schema and recover interrupted storage operations.
+
+        Run this once per process before workers start; other connections in
+        the same process only need ``Store(path)``.
+        """
         has_migrations = self._table_exists("schema_migrations")
         current = (
             self.conn.execute("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").fetchone()[0]

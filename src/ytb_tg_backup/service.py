@@ -243,7 +243,7 @@ class BackupService:
         self._poll_origins(live_recording=None)
 
         if process:
-            self.process_pending()
+            self._process_queue()
 
     def _source_poll_loop(self, live_recording: bool, interval_seconds: int) -> None:
         label = "live" if live_recording else "source"
@@ -251,7 +251,6 @@ class BackupService:
             store: Store | None = None
             try:
                 store = Store(self.config.db_path)
-                store.initialize()
                 sources = self._new_source_registry()
                 while not self._stop_event.is_set():
                     started_at = time.monotonic()
@@ -486,6 +485,9 @@ class BackupService:
 
     def process_pending(self) -> None:
         self.initialize()
+        self._process_queue()
+
+    def _process_queue(self) -> None:
         owner = f"cli:{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self._process_available(
             self.store,
@@ -508,7 +510,6 @@ class BackupService:
             store: Store | None = None
             try:
                 store = Store(self.config.db_path)
-                store.initialize()
                 downloader = Downloader(
                     self.config,
                     self.logger,
@@ -547,7 +548,6 @@ class BackupService:
             telegram: TelegramTransport | None = None
             try:
                 store = Store(self.config.db_path)
-                store.initialize()
                 downloader = Downloader(
                     self.config,
                     self.logger,
@@ -589,7 +589,6 @@ class BackupService:
             store: Store | None = None
             try:
                 store = Store(self.config.db_path)
-                store.initialize()
                 while not self._stop_event.is_set():
                     self._cleanup_delivered_artifacts_once(store)
                     if self._stop_event.wait(ARTIFACT_CLEANUP_INTERVAL_SECONDS):
@@ -865,7 +864,6 @@ class BackupService:
             store: Store | None = None
             try:
                 store = Store(self.config.db_path)
-                store.initialize()
                 bot = self._new_control_bot(store)
                 while not self._stop_event.is_set():
                     bot.process_once()

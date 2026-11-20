@@ -434,7 +434,6 @@ def main(argv: list[str] | None = None) -> int:
             service.poll_once(process=not args.no_process)
             return 0
         if args.command == "process":
-            service.initialize()
             service.process_pending()
             return 0
         if args.command == "enqueue":

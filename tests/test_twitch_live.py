@@ -915,8 +915,8 @@ class TwitchLiveServiceTest(unittest.TestCase):
                 {"source-poll-worker", "live-poll-worker"},
             )
             self.assertEqual(len({call[4] for call in calls}), 2)
-            standard_store.initialize.assert_called_once_with()
-            live_store.initialize.assert_called_once_with()
+            standard_store.initialize.assert_not_called()
+            live_store.initialize.assert_not_called()
             standard_store.close.assert_called_once_with()
             live_store.close.assert_called_once_with()
             service.store.close()
