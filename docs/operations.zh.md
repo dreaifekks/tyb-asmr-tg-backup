@@ -25,7 +25,7 @@ asmr-tg-backup enqueue --config config.toml \
   https://www.youtube.com/watch?v=VIDEO_ID
 ```
 
-它不受来源过滤器影响，但仍等待 `download_delay_seconds`。`--origin-id`、`--origin-name`、`--title` 可选。视频已经入库时保留原有标题和元数据，存储的链接只在不指向这个 YouTube 视频时才替换。
+它不受来源过滤器影响，但仍等待 `download_delay_seconds`。`--origin-id`、`--origin-name`、`--title` 可选。交给 yt-dlp 的就是这次提交的 URL。视频已经入库时，链接换成这次提交的 URL，标题和元数据保持不变，直到 worker 探测视频时更新。
 
 原生后台服务可以直接注册或注销：
 

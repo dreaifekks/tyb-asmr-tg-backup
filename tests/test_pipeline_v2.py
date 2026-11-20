@@ -102,18 +102,8 @@ class PipelineV2Test(unittest.TestCase):
             self.assertEqual(
                 [tuple(row) for row in rows],
                 [
-                    (
-                        "abcdefghijk",
-                        "https://www.youtube.com/watch?v=abcdefghijk",
-                        "succeeded",
-                        None,
-                    ),
-                    (
-                        "lmnopqrstuv",
-                        "https://www.youtube.com/watch?v=lmnopqrstuv",
-                        "succeeded",
-                        None,
-                    ),
+                    ("abcdefghijk", "https://youtu.be/abcdefghijk", "succeeded", None),
+                    ("lmnopqrstuv", "yt:video:lmnopqrstuv", "succeeded", None),
                 ],
             )
 
@@ -157,7 +147,7 @@ class PipelineV2Test(unittest.TestCase):
                 ),
                 (
                     "Talk",
-                    "https://youtu.be/seedvideo01",
+                    "https://www.youtube.com/watch?v=seedvideo01&t=10",
                     '{"duration": 60}',
                 ),
             )
@@ -191,24 +181,31 @@ class PipelineV2Test(unittest.TestCase):
                 ("succeeded", None),
             )
 
-    def test_cli_enqueue_repairs_a_link_that_is_not_the_video(self):
-        for stored_url in (
-            "yt:video:abcdefghijk",
-            "https://example.test/watch?v=abcdefghijk",
+    def test_cli_enqueue_hands_the_submitted_link_to_the_downloader(self):
+        embed = "https://www.youtube-nocookie.com/embed/abcdefghijk?start=10&end=20"
+        for stored_url, submitted_url in (
+            (None, "https://www.youtube.com/watch?v=abcdefghijk&start=10&end=20"),
+            (embed, embed),
+            ("yt:video:abcdefghijk", "https://youtu.be/abcdefghijk"),
+            ("https://example.test/watch?v=abcdefghijk", "https://youtu.be/abcdefghijk"),
         ):
-            with self.subTest(stored_url=stored_url), tempfile.TemporaryDirectory() as tmp:
+            with (
+                self.subTest(stored_url=stored_url, submitted_url=submitted_url),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
                 root = Path(tmp)
                 service, _ = self._service_with_media(root, "seed")
                 self.addCleanup(service.close)
                 service.store.conn.execute("UPDATE jobs SET state='succeeded'")
-                media_id, _ = service.store.upsert_discovered(
-                    "yt",
-                    replace(candidate("abcdefghijk"), title="Talk", url=stored_url),
-                )
-                service.store.conn.execute(
-                    "UPDATE jobs SET state='cancelled', reason_code='source_filter' WHERE media_id=?",
-                    (media_id,),
-                )
+                if stored_url is not None:
+                    media_id, _ = service.store.upsert_discovered(
+                        "yt",
+                        replace(candidate("abcdefghijk"), title="Talk", url=stored_url),
+                    )
+                    service.store.conn.execute(
+                        "UPDATE jobs SET state='cancelled', reason_code='source_filter' WHERE media_id=?",
+                        (media_id,),
+                    )
                 service.store.conn.commit()
 
                 with redirect_stdout(io.StringIO()):
@@ -216,18 +213,19 @@ class PipelineV2Test(unittest.TestCase):
                         main(
                             [
                                 "enqueue",
-                                "https://youtu.be/abcdefghijk",
+                                submitted_url,
                                 "--config", str(root / "config.toml"),
                             ]
                         ),
                         0,
                     )
-                self.assertEqual(
-                    service.store.conn.execute(
-                        "SELECT title FROM media_items WHERE id=?", (media_id,)
-                    ).fetchone()[0],
-                    "Talk",
-                )
+                if stored_url is not None:
+                    self.assertEqual(
+                        service.store.conn.execute(
+                            "SELECT title FROM media_items WHERE id=?", (media_id,)
+                        ).fetchone()[0],
+                        "Talk",
+                    )
                 artifact_path = root / "video.m4a"
                 artifact_path.write_bytes(b"audio")
                 downloader = self._downloader(artifact_path)
@@ -236,10 +234,8 @@ class PipelineV2Test(unittest.TestCase):
                     1,
                 )
 
-                self.assertEqual(
-                    downloader.probe.call_args.args[0],
-                    "https://www.youtube.com/watch?v=abcdefghijk",
-                )
+                self.assertEqual(downloader.probe.call_args.args[0], submitted_url)
+                self.assertEqual(downloader.download.call_args.args[1], submitted_url)
 
     def test_cli_enqueue_waits_for_the_download_delay(self):
         with tempfile.TemporaryDirectory() as tmp:

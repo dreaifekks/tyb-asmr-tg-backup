@@ -28,9 +28,10 @@ asmr-tg-backup enqueue --config config.toml \
 ```
 
 It skips the source filter but still waits for `download_delay_seconds`.
-`--origin-id`, `--origin-name` and `--title` are optional. For a video that is
-already known, the title and metadata are kept, and the stored link is replaced
-only when it does not point at that YouTube video.
+`--origin-id`, `--origin-name` and `--title` are optional. The submitted URL is
+the link handed to yt-dlp. For a video that is already known, it replaces the
+stored link, while the title and metadata stay as they are until the worker
+probes the video.
 
 Install or remove the native background service with:
 
