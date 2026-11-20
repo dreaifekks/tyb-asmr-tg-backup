@@ -12,6 +12,7 @@ from typing import Any
 from .config import TelegramConfig
 from .extension_api import RouteRequest
 from .network import ConnectionRuntime, NetworkScope
+from . import telegram_post
 from .telegram_types import (
     BeforeCommit,
     TelegramTransport,
@@ -97,8 +98,15 @@ class TelegramUploader:
         method, file_field = self._upload_target()
         api_base = str(self._bot_api_value("api_base", "https://api.telegram.org"))
         endpoint = f"{api_base.rstrip('/')}/bot{self.config.bot_token}/{method}"
-        caption = self._caption(title=title, url=url, feed_name=feed_name, video_id=video_id)
-        upload_filename = _upload_filename(
+        caption = telegram_post.render_caption(
+            self.config.caption_template,
+            transport=self.transport_name,
+            title=title,
+            url=url,
+            feed_name=feed_name,
+            video_id=video_id,
+        )
+        upload_filename = telegram_post.upload_filename(
             file_path=file_path,
             title=title,
             video_id=video_id,
@@ -109,10 +117,10 @@ class TelegramUploader:
         with tempfile.TemporaryDirectory(prefix="ytb-tg-upload-") as tmp:
             safe_id = _safe_path_component(video_id)
             safe_path = Path(tmp) / f"{safe_id}{file_path.suffix.lower()}"
-            upload_path = _safe_upload_path(file_path, safe_path)
+            upload_path = telegram_post.safe_upload_path(file_path, safe_path)
             safe_thumbnail_path = None
             if thumbnail_path is not None and thumbnail_path.exists() and method in {"sendAudio", "sendDocument", "sendVideo"}:
-                safe_thumbnail_path = _safe_upload_path(
+                safe_thumbnail_path = telegram_post.safe_upload_path(
                     thumbnail_path,
                     Path(tmp) / f"{safe_id}.thumb.jpg",
                 )
@@ -182,7 +190,14 @@ class TelegramUploader:
 
         api_base = str(self._bot_api_value("api_base", "https://api.telegram.org"))
         endpoint = f"{api_base.rstrip('/')}/bot{self.config.bot_token}/sendMediaGroup"
-        caption = self._caption(title=title, url=url, feed_name=feed_name, video_id=video_id)
+        caption = telegram_post.render_caption(
+            self.config.caption_template,
+            transport=self.transport_name,
+            title=title,
+            url=url,
+            feed_name=feed_name,
+            video_id=video_id,
+        )
         upload_timeout_seconds = int(getattr(self.config, "upload_timeout_seconds", 7200))
         total = len(file_paths)
 
@@ -192,11 +207,11 @@ class TelegramUploader:
             attachments: list[tuple[str, Path, str]] = []
             for index, source in enumerate(file_paths, start=1):
                 field = f"audio{index}"
-                safe_path = _safe_upload_path(
+                safe_path = telegram_post.safe_upload_path(
                     source,
                     Path(tmp) / f"{safe_id}.part{index:02d}{source.suffix.lower()}",
                 )
-                filename = _part_upload_filename(
+                filename = telegram_post.part_upload_filename(
                     file_path=source,
                     title=title,
                     video_id=video_id,
@@ -207,7 +222,7 @@ class TelegramUploader:
                 item = {
                     "type": "audio",
                     "media": f"attach://{field}",
-                    "title": _part_audio_title(
+                    "title": telegram_post.part_audio_title(
                         title,
                         part_no=index,
                         part_count=total,
@@ -221,7 +236,7 @@ class TelegramUploader:
             if thumbnail_path is not None and thumbnail_path.exists():
                 for index, item in enumerate(media, start=1):
                     thumbnail_field = f"thumbnail{index}"
-                    safe_thumbnail_path = _safe_upload_path(
+                    safe_thumbnail_path = telegram_post.safe_upload_path(
                         thumbnail_path,
                         Path(tmp) / f"{safe_id}.part{index:02d}.thumb.jpg",
                     )
@@ -357,23 +372,6 @@ class TelegramUploader:
             return "sendDocument", "document"
         return "sendVideo", "video"
 
-    def _caption(self, *, title: str, url: str, feed_name: str, video_id: str) -> str:
-        tag = _tag_from_feed_name(feed_name)
-        try:
-            caption = self.config.caption_template.format(
-                title=title,
-                url=url,
-                feed_name=feed_name,
-                video_id=video_id,
-                tag=tag,
-            )
-        except (KeyError, ValueError) as exc:
-            raise self._error(
-                f"invalid telegram.caption_template: {exc}",
-                code="invalid_caption",
-            ) from None
-        return caption[:1024]
-
     def _bot_api_value(self, name: str, default: Any) -> Any:
         section = getattr(self.config, "bot_api", None)
         if section is not None and hasattr(section, name):
@@ -404,93 +402,6 @@ class TelegramUploader:
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         self.close()
-
-
-def _tag_from_feed_name(feed_name: str) -> str:
-    base = feed_name.split(" (", 1)[0].strip()
-    if base.startswith("@"):
-        base = base[1:]
-    tag = "".join(char if char.isalnum() or char == "_" else "_" for char in base)
-    tag = "_".join(part for part in tag.split("_") if part)
-    return tag[:80]
-
-
-def _upload_filename(
-    *,
-    file_path: Path,
-    title: str,
-    video_id: str,
-    published_at: str | None = None,
-) -> str:
-    date = (
-        _date_from_published_at(published_at)
-        or _date_from_path(file_path)
-        or "unknown-date"
-    )
-    clean_title = _clean_filename(title) or _clean_filename(video_id) or "media"
-    suffix = file_path.suffix.lower() or ".m4a"
-    return f"{date}_{clean_title}{suffix}"
-
-
-def _part_upload_filename(
-    *,
-    file_path: Path,
-    title: str,
-    video_id: str,
-    part_no: int,
-    part_count: int,
-    published_at: str | None = None,
-) -> str:
-    filename = Path(
-        _upload_filename(
-            file_path=file_path,
-            title=title,
-            video_id=video_id,
-            published_at=published_at,
-        )
-    )
-    return (
-        f"{filename.stem}.part-{part_no:02d}-of-{part_count:02d}"
-        f"{filename.suffix}"
-    )
-
-
-def _part_audio_title(title: str, *, part_no: int, part_count: int) -> str:
-    suffix = f" (Part {part_no}/{part_count})"
-    base = re.sub(r"\s+", " ", title).strip() or "Audio"
-    available = max(0, 64 - len(suffix))
-    trimmed = base[:available].rstrip()
-    return f"{trimmed}{suffix}" if trimmed else suffix.strip()[:64]
-
-
-def _date_from_published_at(published_at: str | None) -> str | None:
-    if not published_at:
-        return None
-    match = re.match(r"(\d{4}-\d{2}-\d{2})(?:T|$)", published_at.strip())
-    return match.group(1) if match else None
-
-
-def _date_from_path(file_path: Path) -> str | None:
-    match = re.match(r"(\d{4}-\d{2}-\d{2})_", file_path.name)
-    return match.group(1) if match else None
-
-
-def _clean_filename(value: str, limit: int = 120) -> str:
-    cleaned = "".join("_" if char in {'/', '\\', ':', '*', '?', '"', '<', '>', '|', ';', ','} else char for char in value)
-    cleaned = "".join(" " if char.isspace() else char for char in cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
-    return cleaned[:limit].rstrip(" .")
-
-
-def _safe_upload_path(source: Path, safe_path: Path) -> Path:
-    try:
-        safe_path.hardlink_to(source)
-    except OSError:
-        try:
-            safe_path.symlink_to(source.resolve())
-        except OSError:
-            return source
-    return safe_path
 
 
 def _curl_stdin_config(endpoint: str) -> str:

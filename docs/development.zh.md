@@ -42,6 +42,7 @@ SQLite 记录备份流程、已确认的 Telegram 投递和当前存储位置，
 | `store.py` | SQLite schema、迁移、任务、租约和已跟踪资源 |
 | `downloader.py` | `yt-dlp`/`ffmpeg` 执行和衍生媒体文件 |
 | `telegram_mtproto.py`、`telegram.py` | MTProto 与 Bot API 媒体投递 |
+| `telegram_post.py` | 两种投递方式共用的 caption、文件名和分段标题规则 |
 | `control.py` | 带授权的 Telegram 控制面板和已跟踪文件操作 |
 
 `config.toml` 提供进程级全局设置和来源目录路径。应用写入和数据库同步都经过

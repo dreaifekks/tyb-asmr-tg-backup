@@ -45,6 +45,7 @@ database location without changing the completed delivery state.
 | `store.py` | SQLite schema, migrations, jobs, leases, and tracked resources |
 | `downloader.py` | `yt-dlp`/`ffmpeg` execution and derived media artifacts |
 | `telegram_mtproto.py`, `telegram.py` | MTProto and Bot API media transports |
+| `telegram_post.py` | Caption, filenames, and part titles shared by both transports |
 | `control.py` | Authorized Telegram control panel and tracked-file operations |
 
 `config.toml` supplies process-wide settings and the catalog path. Application

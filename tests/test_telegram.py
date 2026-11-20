@@ -15,9 +15,8 @@ from ytb_tg_backup.telegram import (
     TelegramUploader,
     TelegramUploadError,
     create_telegram_transport,
-    _tag_from_feed_name,
-    _upload_filename,
 )
+from ytb_tg_backup.telegram_post import render_caption, tag_from_feed_name, upload_filename
 from ytb_tg_backup.telegram_mtproto import MtprotoTransport
 
 
@@ -637,8 +636,9 @@ class MtprotoTransportTest(unittest.TestCase):
 
 class TelegramCaptionTest(unittest.TestCase):
     def test_caption_uses_title_blank_line_and_tag(self):
-        uploader = TelegramUploader(TelegramConfig())
-        caption = uploader._caption(
+        caption = render_caption(
+            TelegramConfig().caption_template,
+            transport="bot_api",
             title="Video Title",
             url="https://www.youtube.com/watch?v=x",
             feed_name="@nightmare (live)",
@@ -647,10 +647,10 @@ class TelegramCaptionTest(unittest.TestCase):
         self.assertEqual(caption, "Video Title\n\nhttps://www.youtube.com/watch?v=x\n\n#nightmare")
 
     def test_feed_name_tag_sanitizes_config_name(self):
-        self.assertEqual(_tag_from_feed_name("Nightmare ASMR (channel)"), "Nightmare_ASMR")
+        self.assertEqual(tag_from_feed_name("Nightmare ASMR (channel)"), "Nightmare_ASMR")
 
     def test_upload_filename_uses_date_and_title(self):
-        filename = _upload_filename(
+        filename = upload_filename(
             file_path=Path("2026-05-12_old-title_A55ZVGZcfv8.tg39k.m4a"),
             title='ASMR / EarCleaning: "KU100", Triggers',
             video_id="A55ZVGZcfv8",
@@ -658,7 +658,7 @@ class TelegramCaptionTest(unittest.TestCase):
         self.assertEqual(filename, "2026-05-12_ASMR _ EarCleaning_ _KU100__ Triggers.m4a")
 
     def test_upload_filename_uses_published_date_for_live_derivative(self):
-        filename = _upload_filename(
+        filename = upload_filename(
             file_path=Path("twitch_316244257650.live-merged.tg64k.m4a"),
             title="Live ASMR",
             video_id="316244257650",
@@ -667,7 +667,7 @@ class TelegramCaptionTest(unittest.TestCase):
         self.assertEqual(filename, "2026-07-29_Live ASMR.m4a")
 
     def test_upload_filename_falls_back_to_path_for_invalid_published_date(self):
-        filename = _upload_filename(
+        filename = upload_filename(
             file_path=Path("2026-05-12_old-title_A55ZVGZcfv8.m4a"),
             title="ASMR",
             video_id="A55ZVGZcfv8",

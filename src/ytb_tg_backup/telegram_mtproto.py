@@ -14,6 +14,7 @@ import tempfile
 
 from .extension_api import RouteRequest
 from .network import ConnectionRuntime, NetworkScope
+from . import telegram_post
 from .telegram_types import (
     BeforeCommit,
     TelegramTransport,
@@ -182,21 +183,28 @@ class MtprotoTransport(TelegramTransport):
                 code="upload_too_large",
             )
 
-        upload_filename = _upload_filename(
+        upload_filename = telegram_post.upload_filename(
             file_path=source,
             title=title,
             video_id=video_id,
             published_at=published_at,
         )
-        caption = self._caption(title=title, url=url, feed_name=feed_name, video_id=video_id)
+        caption = telegram_post.render_caption(
+            self.config.caption_template,
+            transport=self.transport_name,
+            title=title,
+            url=url,
+            feed_name=feed_name,
+            video_id=video_id,
+        )
         timeout = float(getattr(self.config, "upload_timeout_seconds", 7200))
         deadline = time.monotonic() + timeout
 
         with tempfile.TemporaryDirectory(prefix="ytb-tg-mtproto-") as tmp:
-            upload_path = _safe_upload_path(source, Path(tmp) / upload_filename)
+            upload_path = telegram_post.safe_upload_path(source, Path(tmp) / upload_filename)
             safe_thumbnail_path = None
             if thumbnail_path is not None and thumbnail_path.exists():
-                safe_thumbnail_path = _safe_upload_path(
+                safe_thumbnail_path = telegram_post.safe_upload_path(
                     thumbnail_path,
                     Path(tmp) / "thumbnail.jpg",
                 )
@@ -547,30 +555,6 @@ class MtprotoTransport(TelegramTransport):
             return default
         return getattr(section, name, default)
 
-    def _caption(self, *, title: str, url: str, feed_name: str, video_id: str) -> str:
-        tag = _tag_from_feed_name(feed_name)
-        template = str(
-            getattr(
-                self.config,
-                "caption_template",
-                "{title}\n\n{url}\n\n#{tag}",
-            )
-        )
-        try:
-            caption = template.format(
-                title=title,
-                url=url,
-                feed_name=feed_name,
-                video_id=video_id,
-                tag=tag,
-            )
-        except (KeyError, ValueError) as exc:
-            raise self._error(
-                f"invalid telegram.caption_template: {exc}",
-                code="invalid_caption",
-            ) from None
-        return caption[:1024]
-
     def _translate_error(self, exc: Exception, *, commit_started: bool) -> TelegramUploadError:
         if isinstance(exc, TelegramUploadError):
             return exc
@@ -647,61 +631,6 @@ class MtprotoTransport(TelegramTransport):
         )
         actual_path.touch(mode=0o600, exist_ok=True)
         cls._protect_session_file(session_path)
-
-
-def _upload_filename(
-    *,
-    file_path: Path,
-    title: str,
-    video_id: str,
-    published_at: str | None,
-) -> str:
-    date = _date_from_published_at(published_at) or _date_from_path(file_path) or "unknown-date"
-    clean_title = _clean_filename(title) or _clean_filename(video_id) or "media"
-    suffix = file_path.suffix.lower() or ".m4a"
-    return f"{date}_{clean_title}{suffix}"
-
-
-def _date_from_published_at(published_at: str | None) -> str | None:
-    if not published_at:
-        return None
-    match = re.match(r"(\d{4}-\d{2}-\d{2})(?:T|$)", published_at.strip())
-    return match.group(1) if match else None
-
-
-def _date_from_path(file_path: Path) -> str | None:
-    match = re.match(r"(\d{4}-\d{2}-\d{2})_", file_path.name)
-    return match.group(1) if match else None
-
-
-def _clean_filename(value: str, limit: int = 120) -> str:
-    cleaned = "".join(
-        "_" if char in {'/', '\\', ':', '*', '?', '"', '<', '>', '|', ';', ','} else char
-        for char in value
-    )
-    cleaned = "".join(" " if char.isspace() else char for char in cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
-    return cleaned[:limit].rstrip(" .")
-
-
-def _safe_upload_path(source: Path, safe_path: Path) -> Path:
-    try:
-        safe_path.hardlink_to(source)
-    except OSError:
-        try:
-            safe_path.symlink_to(source.resolve())
-        except OSError:
-            return source
-    return safe_path
-
-
-def _tag_from_feed_name(feed_name: str) -> str:
-    base = feed_name.split(" (", 1)[0].strip()
-    if base.startswith("@"):
-        base = base[1:]
-    tag = "".join(char if char.isalnum() or char == "_" else "_" for char in base)
-    tag = "_".join(part for part in tag.split("_") if part)
-    return tag[:80]
 
 
 def _metadata_text(value: str, *, fallback: str) -> str:
