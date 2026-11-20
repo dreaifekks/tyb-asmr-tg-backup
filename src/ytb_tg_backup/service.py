@@ -390,84 +390,90 @@ class BackupService:
             self.logger.exception("origin poll failed id=%s provider=%s", origin.id, origin.provider)
             return
 
-        if not self._origin_poll_configuration_is_current(active_store, origin):
-            self.logger.info(
-                "discarded stale origin poll result after configuration change "
-                "origin=%s provider=%s",
-                origin.id,
-                origin.provider,
-            )
-            return
+        # Commit the whole round with its cursor, so an interrupted first
+        # round cannot look like a completed initial seed.
+        with active_store.write_transaction():
+            if not self._origin_poll_configuration_is_current(active_store, origin):
+                self.logger.info(
+                    "discarded stale origin poll result after configuration change "
+                    "origin=%s provider=%s",
+                    origin.id,
+                    origin.provider,
+                )
+                return
 
-        origin_seeded = active_store.origin_has_items(
-            origin.id,
-            content_kind=self._origin_seed_content_kind(origin),
-        )
-        new_count = 0
-        ignored_seed_count = 0
-        filtered_count = 0
-        matching_index = 0
-        for candidate in result.items:
-            if not self._candidate_matches_filter(origin, candidate, source_filter):
-                filtered_count += 1
-                active_store.upsert_discovered(
+            origin_seeded = active_store.origin_has_items(
+                origin.id,
+                content_kind=self._origin_seed_content_kind(origin),
+            )
+            new_count = 0
+            ignored_seed_count = 0
+            filtered_count = 0
+            matching_index = 0
+            for candidate in result.items:
+                if not self._candidate_matches_filter(origin, candidate, source_filter):
+                    filtered_count += 1
+                    active_store.upsert_discovered(
+                        origin.id,
+                        candidate,
+                        disposition="ignored",
+                        decision_code="source_filter",
+                        decision_reason=f"source filter ignored: {format_source_filter(source_filter_pattern)}",
+                        max_failures=self.config.app.max_attempts,
+                        commit=False,
+                    )
+                    continue
+
+                disposition = "eligible"
+                decision_code = None
+                decision_reason = None
+                stream_id = str(candidate.metadata.get("stream_id") or "")
+                if (
+                    candidate.provider == "twitch"
+                    and candidate.content_kind == "vod"
+                    and stream_id
+                    and active_store.has_ready_twitch_live_recording(stream_id)
+                ):
+                    disposition = "ignored"
+                    decision_code = "live_recording_exists"
+                    decision_reason = "matching Twitch live stream was already archived"
+                elif not origin_seeded and origin.bootstrap == "latest" and matching_index > 0:
+                    disposition = "ignored"
+                    decision_code = "initial_seed"
+                    decision_reason = "initial feed seed ignored; kept latest entry only"
+                elif origin.bootstrap == "all":
+                    decision_code = "bootstrap_all"
+                    decision_reason = "origin bootstrap explicitly permits backfill"
+                job_payload = None
+                if candidate.metadata.get("recording_mode") == "live":
+                    job_payload = {
+                        "download_lane": "live",
+                        "recording_mode": "live",
+                    }
+                _, created = active_store.upsert_discovered(
                     origin.id,
                     candidate,
-                    disposition="ignored",
-                    decision_code="source_filter",
-                    decision_reason=f"source filter ignored: {format_source_filter(source_filter_pattern)}",
+                    disposition=disposition,
+                    decision_code=decision_code,
+                    decision_reason=decision_reason,
                     max_failures=self.config.app.max_attempts,
+                    job_payload=job_payload,
+                    commit=False,
                 )
-                continue
+                if created:
+                    if disposition == "eligible":
+                        new_count += 1
+                    else:
+                        ignored_seed_count += 1
+                matching_index += 1
 
-            disposition = "eligible"
-            decision_code = None
-            decision_reason = None
-            stream_id = str(candidate.metadata.get("stream_id") or "")
-            if (
-                candidate.provider == "twitch"
-                and candidate.content_kind == "vod"
-                and stream_id
-                and active_store.has_ready_twitch_live_recording(stream_id)
-            ):
-                disposition = "ignored"
-                decision_code = "live_recording_exists"
-                decision_reason = "matching Twitch live stream was already archived"
-            elif not origin_seeded and origin.bootstrap == "latest" and matching_index > 0:
-                disposition = "ignored"
-                decision_code = "initial_seed"
-                decision_reason = "initial feed seed ignored; kept latest entry only"
-            elif origin.bootstrap == "all":
-                decision_code = "bootstrap_all"
-                decision_reason = "origin bootstrap explicitly permits backfill"
-            job_payload = None
-            if candidate.metadata.get("recording_mode") == "live":
-                job_payload = {
-                    "download_lane": "live",
-                    "recording_mode": "live",
-                }
-            _, created = active_store.upsert_discovered(
+            active_store.record_origin_poll_success(
                 origin.id,
-                candidate,
-                disposition=disposition,
-                decision_code=decision_code,
-                decision_reason=decision_reason,
-                max_failures=self.config.app.max_attempts,
-                job_payload=job_payload,
+                cursor=result.cursor,
+                etag=result.etag,
+                last_modified=result.last_modified,
+                commit=False,
             )
-            if created:
-                if disposition == "eligible":
-                    new_count += 1
-                else:
-                    ignored_seed_count += 1
-            matching_index += 1
-
-        active_store.record_origin_poll_success(
-            origin.id,
-            cursor=result.cursor,
-            etag=result.etag,
-            last_modified=result.last_modified,
-        )
         self.logger.info(
             "origin id=%s provider=%s items=%d new=%d ignored_seed=%d filtered=%d",
             origin.id,

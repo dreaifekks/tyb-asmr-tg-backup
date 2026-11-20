@@ -14,6 +14,7 @@ from ytb_tg_backup.extension_api import HttpResponse
 from ytb_tg_backup.models import MediaCandidate, Origin
 from ytb_tg_backup.service import BackupService
 from ytb_tg_backup.source_filter import SOURCE_FILTER_STATE_KEY
+from ytb_tg_backup.store import Store
 
 
 def _youtube_feed_response(*video_ids_and_published):
@@ -658,6 +659,55 @@ enabled = true
 
         self.assertEqual(rows, [("latest1", "seen"), ("older22", "ignored"), ("oldest3", "ignored")])
         self.assertEqual(job_count, 1)
+
+    def test_interrupted_initial_seed_is_not_mistaken_for_a_seeded_origin(self):
+        feed = _youtube_feed_response(
+            ("latest1", "2026-06-07T03:00:00+00:00"),
+            ("older22", "2026-06-07T02:00:00+00:00"),
+            ("oldest3", "2026-06-07T01:00:00+00:00"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.toml"
+            config_path.write_text(f'[app]\ndata_dir = "{tmp}"\n')
+            config = load_config(config_path)
+            config.sources.path.write_text(
+                'version = 1\nsource_filter = ""\n\n'
+                '[[origins]]\nid = "asmr"\nprovider = "youtube"\n'
+                'kind = "uploads"\nname = "ASMR"\nexternal_id = "UC123"\n'
+            )
+            service = BackupService(config)
+            self.addCleanup(service.close)
+            original = Store.upsert_discovered
+            calls = 0
+
+            def interrupt_second_write(store, *args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise sqlite3.OperationalError("disk I/O error")
+                return original(store, *args, **kwargs)
+
+            with mock.patch(
+                "ytb_tg_backup.network.UrllibHttpTransport.request",
+                return_value=feed,
+            ):
+                with mock.patch.object(
+                    Store,
+                    "upsert_discovered",
+                    interrupt_second_write,
+                ):
+                    with self.assertRaises(sqlite3.OperationalError):
+                        service.poll_once(process=False)
+                service.poll_once(process=False)
+
+            jobs = service.store.conn.execute(
+                """
+                SELECT mi.external_id
+                FROM jobs j JOIN media_items mi ON mi.id=j.media_id
+                WHERE j.job_type='download'
+                """
+            ).fetchall()
+            self.assertEqual([row[0] for row in jobs], ["latest1"])
 
     def test_source_filter_defaults_to_case_insensitive_asmr(self):
         source_match_xml = b"""<?xml version="1.0" encoding="UTF-8"?>

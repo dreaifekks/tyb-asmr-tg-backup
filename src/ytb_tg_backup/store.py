@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import errno
 import hashlib
@@ -3441,6 +3442,7 @@ class Store:
         max_failures: int = 5,
         job_payload: dict[str, object] | None = None,
         preserve_existing: bool = False,
+        commit: bool = True,
     ) -> tuple[int, bool]:
         now = now_iso()
         existing = self.conn.execute(
@@ -3551,7 +3553,8 @@ class Store:
                 """,
                 (now, now, job_id, *retriable_reasons),
             )
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
         return media_id, created
 
     def record_origin_poll_success(
@@ -3561,6 +3564,7 @@ class Store:
         cursor: str | None = None,
         etag: str | None = None,
         last_modified: str | None = None,
+        commit: bool = True,
     ) -> None:
         now = now_iso()
         self.conn.execute(
@@ -3582,6 +3586,18 @@ class Store:
             """,
             (origin_id, cursor, etag, last_modified, now, now, now),
         )
+        if commit:
+            self.conn.commit()
+
+    @contextmanager
+    def write_transaction(self) -> Iterator[None]:
+        """Run several ``commit=False`` writes as one immediate transaction."""
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.conn.rollback()
+            raise
         self.conn.commit()
 
     def record_origin_poll_failure(
