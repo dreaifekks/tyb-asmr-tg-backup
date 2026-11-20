@@ -325,69 +325,42 @@ class BackupService:
                 checkpoint,
             )
         except SourceError as exc:
-            if not self._origin_poll_configuration_is_current(
-                active_store,
-                origin,
-            ):
-                self.logger.info(
-                    "discarded stale origin poll failure after configuration change "
-                    "origin=%s provider=%s",
-                    origin.id,
-                    origin.provider,
-                )
-                return
             retry_seconds = exc.retry_after or (
                 self.config.live.retry_seconds
                 if self._is_live_recording_origin(origin)
                 else self.config.app.retry_seconds
             )
-            active_store.record_origin_poll_failure(
-                origin.id,
+            if self._record_origin_poll_failure(
+                active_store,
+                origin,
+                checkpoint,
                 error_code=exc.code,
                 error=self._safe_error(exc),
                 retry_seconds=retry_seconds,
-            )
-            self.logger.warning("origin poll failed id=%s provider=%s code=%s: %s", origin.id, origin.provider, exc.code, exc)
+            ):
+                self.logger.warning("origin poll failed id=%s provider=%s code=%s: %s", origin.id, origin.provider, exc.code, exc)
             return
         except HTTPError as exc:
-            if not self._origin_poll_configuration_is_current(
+            if self._record_origin_poll_failure(
                 active_store,
                 origin,
-            ):
-                self.logger.info(
-                    "discarded stale origin poll failure after configuration change "
-                    "origin=%s provider=%s",
-                    origin.id,
-                    origin.provider,
-                )
-                return
-            active_store.record_origin_poll_failure(
-                origin.id,
+                checkpoint,
                 error_code=f"http_{exc.code}",
                 error=f"HTTP {exc.code}",
                 retry_seconds=self.config.app.retry_seconds,
-            )
-            self.logger.warning("origin HTTP failure id=%s status=%s", origin.id, exc.code)
+            ):
+                self.logger.warning("origin HTTP failure id=%s status=%s", origin.id, exc.code)
             return
         except Exception as exc:
-            if not self._origin_poll_configuration_is_current(
+            if self._record_origin_poll_failure(
                 active_store,
                 origin,
-            ):
-                self.logger.info(
-                    "discarded stale origin poll failure after configuration change "
-                    "origin=%s provider=%s",
-                    origin.id,
-                    origin.provider,
-                )
-                return
-            active_store.record_origin_poll_failure(
-                origin.id,
+                checkpoint,
                 error_code="unexpected_error",
                 error=self._safe_error(exc),
                 retry_seconds=self.config.app.retry_seconds,
-            )
-            self.logger.exception("origin poll failed id=%s provider=%s", origin.id, origin.provider)
+            ):
+                self.logger.exception("origin poll failed id=%s provider=%s", origin.id, origin.provider)
             return
 
         # Commit the whole round with its cursor, so an interrupted first
@@ -1634,6 +1607,38 @@ class BackupService:
             )
         except (SourceError, ValueError):
             return False
+
+    def _record_origin_poll_failure(
+        self,
+        store: Store,
+        origin: Origin,
+        checkpoint: str | None,
+        *,
+        error_code: str,
+        error: str,
+        retry_seconds: int,
+    ) -> bool:
+        """Record a backoff unless the origin or its cursor changed in flight."""
+        with store.write_transaction():
+            if not (
+                self._origin_poll_configuration_is_current(store, origin)
+                and store.get_origin_checkpoint(origin.id) == checkpoint
+            ):
+                self.logger.info(
+                    "discarded stale origin poll failure after configuration change "
+                    "origin=%s provider=%s",
+                    origin.id,
+                    origin.provider,
+                )
+                return False
+            store.record_origin_poll_failure(
+                origin.id,
+                error_code=error_code,
+                error=error,
+                retry_seconds=retry_seconds,
+                commit=False,
+            )
+        return True
 
     def _origin_poll_round_is_current(
         self,

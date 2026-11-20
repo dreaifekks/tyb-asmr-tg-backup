@@ -3607,6 +3607,7 @@ class Store:
         error_code: str,
         error: str,
         retry_seconds: int,
+        commit: bool = True,
     ) -> None:
         now = now_iso()
         self.conn.execute(
@@ -3623,7 +3624,8 @@ class Store:
             """,
             (origin_id, now, error_code, error, future_iso(retry_seconds), now),
         )
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
 
     def origin_poll_due(self, origin_id: str) -> bool:
         row = self.conn.execute("SELECT next_poll_at FROM origin_poll_state WHERE origin_id = ?", (origin_id,)).fetchone()

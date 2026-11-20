@@ -11,7 +11,7 @@ from unittest import mock
 
 from ytb_tg_backup.config import load_config
 from ytb_tg_backup.control import ControlApiError
-from ytb_tg_backup.extension_api import HttpResponse
+from ytb_tg_backup.extension_api import HttpResponse, SourceError
 from ytb_tg_backup.models import DiscoveryResult, MediaCandidate, Origin
 from ytb_tg_backup.service import BackupService
 from ytb_tg_backup.source_filter import SOURCE_FILTER_STATE_KEY
@@ -767,6 +767,11 @@ enabled = true
                 )
 
     def test_round_is_discarded_when_its_cursor_was_reset_in_flight(self):
+        for remote_fails in (False, True):
+            with self.subTest(remote_fails=remote_fails):
+                self._poll_after_in_flight_backfill(remote_fails)
+
+    def _poll_after_in_flight_backfill(self, remote_fails: bool) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "config.toml"
             config_path.write_text(f'[app]\ndata_dir = "{tmp}"\n')
@@ -792,6 +797,8 @@ enabled = true
                     other.upsert_origin(polled, managed_by="catalog")
                 finally:
                     other.close()
+                if remote_fails:
+                    raise SourceError("HTTP 503", code="http_503")
                 return DiscoveryResult(items=[], cursor="after-old-round")
 
             adapter = mock.Mock()
@@ -803,6 +810,7 @@ enabled = true
                 )
 
             self.assertIsNone(service.store.get_origin_checkpoint("asmr"))
+            self.assertTrue(service.store.origin_poll_due("asmr"))
 
     def test_source_filter_defaults_to_case_insensitive_asmr(self):
         source_match_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
