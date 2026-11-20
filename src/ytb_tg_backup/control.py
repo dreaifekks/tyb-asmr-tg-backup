@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from .config import Config
+from .downloader import yt_dlp_command
 from .extension_api import HttpRequest, RouteRequest
 from .extensions import SourceProviderCatalog
 from .models import Origin
@@ -447,7 +448,7 @@ class ControlBot:
             source_ref = remaining[0]
             external_id = resolve_channel_id(
                 source_ref,
-                self.config.download.yt_dlp,
+                yt_dlp_command(self.config.download.yt_dlp),
                 self.connection,
             )
         elif provider == "twitch":

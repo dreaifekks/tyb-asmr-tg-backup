@@ -4,6 +4,8 @@ from io import BytesIO
 from pathlib import Path
 import json
 import logging
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -519,6 +521,50 @@ default_routes = ["live"]
             self.assertIn("/origin rename", help_text)
             self.assertIn("/origin history", help_text)
             self.assertIn("Default source filter is /ASMR/i", help_text)
+
+    def test_youtube_handle_fallback_runs_the_packaged_yt_dlp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.toml"
+            config_path.write_text(
+                f'[app]\ndata_dir = "{tmp}"\n'
+                '[control]\nenabled = true\nallowed_user_ids = ["123"]\n'
+            )
+            config = load_config(config_path)
+            store = Store(config.db_path)
+            store.initialize()
+            self.addCleanup(store.close)
+            bot = ControlBot(config, store, logging.getLogger("test"))
+            completed = subprocess.CompletedProcess(
+                [],
+                0,
+                stdout="UCyoutube1111111111111111\n",
+                stderr="",
+            )
+
+            with (
+                mock.patch(
+                    "ytb_tg_backup.youtube._resolve_channel_id_from_html",
+                    return_value=None,
+                ),
+                mock.patch(
+                    "ytb_tg_backup.downloader.importlib.util.find_spec",
+                    return_value=object(),
+                ),
+                mock.patch(
+                    "ytb_tg_backup.youtube.subprocess.run",
+                    return_value=completed,
+                ) as run,
+            ):
+                reply = bot._execute(
+                    "/origin add youtube @youtube ASMR YouTube",
+                    {"from": {"id": 123}, "chat": {"id": -100}},
+                )
+
+            self.assertIn("youtube/uploads", reply)
+            self.assertEqual(
+                run.call_args.args[0][:3],
+                [sys.executable, "-m", "yt_dlp"],
+            )
 
     def test_provider_neutral_origin_commands(self):
         with tempfile.TemporaryDirectory() as tmp:

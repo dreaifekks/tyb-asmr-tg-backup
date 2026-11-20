@@ -127,7 +127,7 @@ def _list_channel_tab(
 
 def resolve_channel_id(
     channel_ref: str,
-    yt_dlp: str,
+    yt_dlp_command: Sequence[str],
     connection: ConnectionRuntime | None = None,
 ) -> str:
     value = channel_ref.strip()
@@ -156,7 +156,7 @@ def resolve_channel_id(
         return html_channel_id
 
     cmd = [
-        yt_dlp,
+        *yt_dlp_command,
         "--no-warnings",
         "--skip-download",
         "--no-playlist",

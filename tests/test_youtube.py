@@ -183,7 +183,7 @@ class YouTubeTest(unittest.TestCase):
 
     def test_resolve_channel_id_keeps_uc_id(self):
         channel_id = "UCabcdefghij1234567890"
-        self.assertEqual(resolve_channel_id(channel_id, "yt-dlp"), channel_id)
+        self.assertEqual(resolve_channel_id(channel_id, ["yt-dlp"]), channel_id)
 
     def test_resolve_channel_id_uses_yt_dlp_for_handle(self):
         completed = subprocess.CompletedProcess(
@@ -196,7 +196,7 @@ class YouTubeTest(unittest.TestCase):
             mock.patch("ytb_tg_backup.youtube._resolve_channel_id_from_html", return_value=None),
             mock.patch("ytb_tg_backup.youtube.subprocess.run", return_value=completed) as run,
         ):
-            self.assertEqual(resolve_channel_id("@rnqqU", "/opt/yt-dlp"), "UCabcdefghij1234567890")
+            self.assertEqual(resolve_channel_id("@rnqqU", ["/opt/yt-dlp"]), "UCabcdefghij1234567890")
 
         args = run.call_args.args[0]
         self.assertEqual(args[0], "/opt/yt-dlp")
@@ -207,7 +207,7 @@ class YouTubeTest(unittest.TestCase):
             mock.patch("ytb_tg_backup.youtube._resolve_channel_id_from_html", return_value="UCabcdefghij1234567890"),
             mock.patch("ytb_tg_backup.youtube.subprocess.run") as run,
         ):
-            self.assertEqual(resolve_channel_id("@rnqqU", "/opt/yt-dlp"), "UCabcdefghij1234567890")
+            self.assertEqual(resolve_channel_id("@rnqqU", ["/opt/yt-dlp"]), "UCabcdefghij1234567890")
         run.assert_not_called()
 
     def test_resolve_channel_id_accepts_canonical_handle_url(self):
@@ -222,7 +222,7 @@ class YouTubeTest(unittest.TestCase):
             mock.patch("ytb_tg_backup.youtube.subprocess.run", return_value=completed) as run,
         ):
             self.assertEqual(
-                resolve_channel_id("https://youtube.com/@rnqqU/", "/opt/yt-dlp"),
+                resolve_channel_id("https://youtube.com/@rnqqU/", ["/opt/yt-dlp"]),
                 "UCabcdefghij1234567890",
             )
 
@@ -236,7 +236,7 @@ class YouTubeTest(unittest.TestCase):
             mock.patch("ytb_tg_backup.youtube.subprocess.run") as run,
         ):
             self.assertEqual(
-                resolve_channel_id(f"https://www.youtube.com/channel/{channel_id}", "yt-dlp"),
+                resolve_channel_id(f"https://www.youtube.com/channel/{channel_id}", ["yt-dlp"]),
                 channel_id,
             )
         html.assert_not_called()
@@ -259,7 +259,7 @@ class YouTubeTest(unittest.TestCase):
         ):
             for channel_ref in invalid_refs:
                 with self.subTest(channel_ref=channel_ref), self.assertRaises(ValueError):
-                    resolve_channel_id(channel_ref, "yt-dlp")
+                    resolve_channel_id(channel_ref, ["yt-dlp"])
         html.assert_not_called()
         run.assert_not_called()
 
@@ -270,13 +270,13 @@ class YouTubeTest(unittest.TestCase):
         ):
             for channel_ref in ("@", "@a/b", "@name?next=evil", "@name#fragment"):
                 with self.subTest(channel_ref=channel_ref), self.assertRaises(ValueError):
-                    resolve_channel_id(channel_ref, "yt-dlp")
+                    resolve_channel_id(channel_ref, ["yt-dlp"])
         html.assert_not_called()
         run.assert_not_called()
 
     def test_resolve_channel_id_rejects_plain_handle_without_at(self):
         with self.assertRaises(ValueError):
-            resolve_channel_id("rnqqU", "yt-dlp")
+            resolve_channel_id("rnqqU", ["yt-dlp"])
 
 
 if __name__ == "__main__":
