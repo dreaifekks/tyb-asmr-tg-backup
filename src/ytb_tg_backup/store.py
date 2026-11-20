@@ -13,6 +13,7 @@ import stat
 import uuid
 
 from .models import ClaimedJob, MediaCandidate, Origin
+from .single_video import youtube_video
 
 
 StorageRoots = Path | Sequence[Path]
@@ -5176,21 +5177,36 @@ class Store:
         if not video_id:
             raise ValueError(f"Could not extract YouTube video id from {url}")
         self._ensure_legacy_origin(feed_id, feed_name)
+        watch_url = f"https://www.youtube.com/watch?v={video_id}"
         # Like a Panel request: skip the source filter and keep what is
         # already known about the video.
-        self.upsert_discovered(
+        media_id, _ = self.upsert_discovered(
             feed_id,
             MediaCandidate(
                 provider="youtube",
                 content_kind="video",
                 external_id=video_id,
                 title=title or video_id,
-                url=f"https://www.youtube.com/watch?v={video_id}",
+                url=watch_url,
                 published_at=None,
             ),
             decision_code="manual_url",
             preserve_existing=True,
+            commit=False,
         )
+        # Earlier versions stored the submitted text as the link; replace it
+        # when it does not point at this YouTube video.
+        stored_url = str(
+            self.conn.execute(
+                "SELECT canonical_url FROM media_items WHERE id=?", (media_id,)
+            ).fetchone()[0]
+        )
+        if not _is_youtube_video_url(stored_url, video_id):
+            self.conn.execute(
+                "UPDATE media_items SET canonical_url=? WHERE id=?",
+                (watch_url, media_id),
+            )
+        self.conn.commit()
         return video_id
 
     def enqueue_single_video(self, candidate: MediaCandidate, *, max_failures: int = 5) -> int:
@@ -6620,3 +6636,11 @@ def _normalized_origin_identity_values(
             options = _json_object(options_json)
         variant = str(options.get("recording_mode") or "vod").strip().casefold()
     return normalized_provider, normalized_kind, normalized_external_id, variant
+
+
+def _is_youtube_video_url(url: str, video_id: str) -> bool:
+    try:
+        candidate = youtube_video(url)
+    except ValueError:
+        return False
+    return candidate is not None and candidate.external_id == video_id

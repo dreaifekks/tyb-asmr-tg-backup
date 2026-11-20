@@ -27,8 +27,10 @@ asmr-tg-backup enqueue --config config.toml \
   https://www.youtube.com/watch?v=VIDEO_ID
 ```
 
-Like a single-video request from `/panel`, it skips the source filter and
-keeps the title and metadata of a video that is already known.
+It skips the source filter but still waits for `download_delay_seconds`.
+`--origin-id`, `--origin-name` and `--title` are optional. For a video that is
+already known, the title and metadata are kept, and the stored link is replaced
+only when it does not point at that YouTube video.
 
 Install or remove the native background service with:
 

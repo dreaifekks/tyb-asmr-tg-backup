@@ -987,9 +987,14 @@ class BackupService:
 
         source_filter_pattern, source_filter = self._compiled_source_filter(store)
         origin_rows = store.media_origins(job.media_id)
-        # The CLI and the Panel both mark the link of an explicit request.
+        # The CLI and the Panel both mark the link of an explicit request;
+        # only the Panel's single-video origin also skips the download delay.
         manual_request = any(
             row["decision_code"] == "manual_url" for row in origin_rows
+        )
+        single_video_request = any(
+            row["kind"] == "manual_url" and row["managed_by"] == "legacy"
+            for row in origin_rows
         )
         if not manual_request and source_filter is not None and not any(
             text_matches_source_filter(source_filter, row["id"], row["name"], media["title"])
@@ -1023,7 +1028,7 @@ class BackupService:
                 return
             force_redownload = True
 
-        if not manual_request and not live_recording and not self._download_delay_elapsed(str(media["first_seen_at"])):
+        if not single_video_request and not live_recording and not self._download_delay_elapsed(str(media["first_seen_at"])):
             store.defer_job(job, reason_code="download_delay", error="waiting for download delay", retry_seconds=60)
             return
 

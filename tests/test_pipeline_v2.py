@@ -120,10 +120,14 @@ class PipelineV2Test(unittest.TestCase):
     def test_cli_enqueue_keeps_a_known_video_and_its_mark_survives_polls(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            service, media_id = self._service_with_media(root, "seed")
+            service, media_id = self._service_with_media(root, "seedvideo01")
             self.addCleanup(service.close)
             service.store.conn.execute(
-                "UPDATE media_items SET title='Talk', metadata_json=? WHERE id=?",
+                """
+                UPDATE media_items SET title='Talk', metadata_json=?,
+                  canonical_url='https://youtu.be/seedvideo01'
+                WHERE id=?
+                """,
                 (json.dumps({"duration": 60}), media_id),
             )
             service.store.conn.execute(
@@ -136,7 +140,7 @@ class PipelineV2Test(unittest.TestCase):
                     main(
                         [
                             "enqueue",
-                            "https://www.youtube.com/watch?v=seed&t=10",
+                            "https://www.youtube.com/watch?v=seedvideo01&t=10",
                             "--origin-id", "yt",
                             "--title", "Other",
                             "--config", str(root / "config.toml"),
@@ -153,7 +157,7 @@ class PipelineV2Test(unittest.TestCase):
                 ),
                 (
                     "Talk",
-                    "https://www.youtube.com/watch?v=seed",
+                    "https://youtu.be/seedvideo01",
                     '{"duration": 60}',
                 ),
             )
@@ -161,12 +165,12 @@ class PipelineV2Test(unittest.TestCase):
             service.store.conn.execute("UPDATE origins SET name='Talks' WHERE id='yt'")
             service.store.upsert_discovered(
                 "yt",
-                replace(candidate("seed"), title="Talk"),
+                replace(candidate("seedvideo01"), title="Talk", url="https://youtu.be/seedvideo01"),
                 disposition="filtered",
                 decision_code="source_filter",
             )
 
-            artifact_path = root / "seed.m4a"
+            artifact_path = root / "seedvideo01.m4a"
             artifact_path.write_bytes(b"audio")
             self.assertEqual(
                 self._run_one(
@@ -185,6 +189,101 @@ class PipelineV2Test(unittest.TestCase):
                     ).fetchone()
                 ),
                 ("succeeded", None),
+            )
+
+    def test_cli_enqueue_repairs_a_link_that_is_not_the_video(self):
+        for stored_url in (
+            "yt:video:abcdefghijk",
+            "https://example.test/watch?v=abcdefghijk",
+        ):
+            with self.subTest(stored_url=stored_url), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                service, _ = self._service_with_media(root, "seed")
+                self.addCleanup(service.close)
+                service.store.conn.execute("UPDATE jobs SET state='succeeded'")
+                media_id, _ = service.store.upsert_discovered(
+                    "yt",
+                    replace(candidate("abcdefghijk"), title="Talk", url=stored_url),
+                )
+                service.store.conn.execute(
+                    "UPDATE jobs SET state='cancelled', reason_code='source_filter' WHERE media_id=?",
+                    (media_id,),
+                )
+                service.store.conn.commit()
+
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        main(
+                            [
+                                "enqueue",
+                                "https://youtu.be/abcdefghijk",
+                                "--config", str(root / "config.toml"),
+                            ]
+                        ),
+                        0,
+                    )
+                self.assertEqual(
+                    service.store.conn.execute(
+                        "SELECT title FROM media_items WHERE id=?", (media_id,)
+                    ).fetchone()[0],
+                    "Talk",
+                )
+                artifact_path = root / "video.m4a"
+                artifact_path.write_bytes(b"audio")
+                downloader = self._downloader(artifact_path)
+                self.assertEqual(
+                    self._run_one(service, downloader, mock.Mock(), owner="download"),
+                    1,
+                )
+
+                self.assertEqual(
+                    downloader.probe.call_args.args[0],
+                    "https://www.youtube.com/watch?v=abcdefghijk",
+                )
+
+    def test_cli_enqueue_waits_for_the_download_delay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            service, _ = self._service_with_media(root, "seed")
+            self.addCleanup(service.close)
+            service.store.conn.execute("UPDATE jobs SET state='succeeded'")
+            service.store.conn.commit()
+            service.config = replace(
+                service.config,
+                app=replace(service.config.app, download_delay_seconds=3600),
+            )
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        [
+                            "enqueue",
+                            "https://youtu.be/abcdefghijk",
+                            "--config", str(root / "config.toml"),
+                        ]
+                    ),
+                    0,
+                )
+            artifact_path = root / "video.m4a"
+            artifact_path.write_bytes(b"audio")
+            downloader = self._downloader(artifact_path)
+
+            self.assertEqual(
+                self._run_one(service, downloader, mock.Mock(), owner="download"),
+                1,
+            )
+
+            downloader.probe.assert_not_called()
+            self.assertEqual(
+                tuple(
+                    service.store.conn.execute(
+                        """
+                        SELECT j.state, j.reason_code FROM jobs j
+                        JOIN media_items mi ON mi.id=j.media_id
+                        WHERE mi.external_id='abcdefghijk' AND j.job_type='download'
+                        """
+                    ).fetchone()
+                ),
+                ("retry", "download_delay"),
             )
 
     def test_standard_download_cancellation_is_deferred_for_clean_retry(self):

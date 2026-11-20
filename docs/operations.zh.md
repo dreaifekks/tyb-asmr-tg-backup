@@ -25,7 +25,7 @@ asmr-tg-backup enqueue --config config.toml \
   https://www.youtube.com/watch?v=VIDEO_ID
 ```
 
-它和 `/panel` 里的单视频备份一样，不受来源过滤器影响；视频已经入库时保留原有标题和元数据。
+它不受来源过滤器影响，但仍等待 `download_delay_seconds`。`--origin-id`、`--origin-name`、`--title` 可选。视频已经入库时保留原有标题和元数据，存储的链接只在不指向这个 YouTube 视频时才替换。
 
 原生后台服务可以直接注册或注销：
 
