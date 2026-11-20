@@ -191,6 +191,11 @@ class CliTest(unittest.TestCase):
             self.assertEqual(stdout.getvalue(), f"created {output_path}\n")
             load_config.assert_not_called()
 
+    def test_checkout_example_config_matches_the_packaged_template(self):
+        packaged = resources.files("ytb_tg_backup").joinpath("config.example.toml")
+        checkout = Path(__file__).resolve().parents[1] / "config.example.toml"
+        self.assertEqual(checkout.read_bytes(), packaged.read_bytes())
+
     def test_init_config_refuses_to_overwrite_existing_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             output_path = Path(tmp) / "config.toml"

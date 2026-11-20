@@ -52,4 +52,4 @@ asmr-tg-backup = "ytb_tg_backup.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ytb_tg_backup = ["config.example.toml", "sources.example.toml"]
+ytb_tg_backup = ["config.example.toml"]
