@@ -1,5 +1,8 @@
+from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import io
+import json
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -8,6 +11,7 @@ import threading
 import unittest
 from unittest import mock
 
+from ytb_tg_backup.cli import main
 from ytb_tg_backup.config import load_config
 from ytb_tg_backup.downloader import DownloadCancelled, DownloadResult, Downloader, ProbeResult
 from ytb_tg_backup.models import MediaCandidate, Origin
@@ -57,6 +61,131 @@ class PipelineV2Test(unittest.TestCase):
             downloader.download.assert_called_once()
             telegram.upload.assert_called_once()
             self.assertEqual(service.store.conn.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0], 1)
+
+    def test_cli_enqueue_is_a_manual_request_that_skips_the_source_filter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            service, _ = self._service_with_media(root, "seed")
+            self.addCleanup(service.close)
+            service.store.conn.execute("UPDATE jobs SET state='succeeded'")
+            service.store.conn.commit()
+            for args in (
+                ["https://youtu.be/abcdefghijk"],
+                [
+                    "yt:video:lmnopqrstuv",
+                    "--origin-id", "old-script",
+                    "--origin-name", "Old Script",
+                    "--title", "Talk",
+                ],
+            ):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        main(["enqueue", *args, "--config", str(root / "config.toml")]),
+                        0,
+                    )
+            artifact_path = root / "manual.m4a"
+            artifact_path.write_bytes(b"audio")
+            downloader = self._downloader(artifact_path)
+            telegram = mock.Mock()
+            telegram.upload.return_value = 321
+            while self._run_one(service, downloader, telegram, owner="worker"):
+                pass
+
+            rows = service.store.conn.execute(
+                """
+                SELECT mi.external_id, mi.canonical_url, j.state, j.reason_code
+                FROM jobs j JOIN media_items mi ON mi.id=j.media_id
+                WHERE j.job_type='download' AND mi.external_id!='seed'
+                ORDER BY mi.external_id
+                """
+            ).fetchall()
+            self.assertEqual(
+                [tuple(row) for row in rows],
+                [
+                    (
+                        "abcdefghijk",
+                        "https://www.youtube.com/watch?v=abcdefghijk",
+                        "succeeded",
+                        None,
+                    ),
+                    (
+                        "lmnopqrstuv",
+                        "https://www.youtube.com/watch?v=lmnopqrstuv",
+                        "succeeded",
+                        None,
+                    ),
+                ],
+            )
+
+    def test_cli_enqueue_keeps_a_known_video_and_its_mark_survives_polls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            service, media_id = self._service_with_media(root, "seed")
+            self.addCleanup(service.close)
+            service.store.conn.execute(
+                "UPDATE media_items SET title='Talk', metadata_json=? WHERE id=?",
+                (json.dumps({"duration": 60}), media_id),
+            )
+            service.store.conn.execute(
+                "UPDATE jobs SET state='cancelled', reason_code='source_filter'"
+            )
+            service.store.conn.commit()
+
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        [
+                            "enqueue",
+                            "https://www.youtube.com/watch?v=seed&t=10",
+                            "--origin-id", "yt",
+                            "--title", "Other",
+                            "--config", str(root / "config.toml"),
+                        ]
+                    ),
+                    0,
+                )
+            self.assertEqual(
+                tuple(
+                    service.store.conn.execute(
+                        "SELECT title, canonical_url, metadata_json FROM media_items WHERE id=?",
+                        (media_id,),
+                    ).fetchone()
+                ),
+                (
+                    "Talk",
+                    "https://www.youtube.com/watch?v=seed",
+                    '{"duration": 60}',
+                ),
+            )
+            # The origin no longer passes the filter and polls the video again.
+            service.store.conn.execute("UPDATE origins SET name='Talks' WHERE id='yt'")
+            service.store.upsert_discovered(
+                "yt",
+                replace(candidate("seed"), title="Talk"),
+                disposition="filtered",
+                decision_code="source_filter",
+            )
+
+            artifact_path = root / "seed.m4a"
+            artifact_path.write_bytes(b"audio")
+            self.assertEqual(
+                self._run_one(
+                    service,
+                    self._downloader(artifact_path),
+                    mock.Mock(),
+                    owner="download",
+                ),
+                1,
+            )
+            self.assertEqual(
+                tuple(
+                    service.store.conn.execute(
+                        "SELECT state, reason_code FROM jobs WHERE media_id=? AND job_type='download'",
+                        (media_id,),
+                    ).fetchone()
+                ),
+                ("succeeded", None),
+            )
 
     def test_standard_download_cancellation_is_deferred_for_clean_retry(self):
         with tempfile.TemporaryDirectory() as tmp:

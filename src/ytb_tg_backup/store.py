@@ -3498,17 +3498,17 @@ class Store:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, '{}')
             ON CONFLICT(origin_id, media_id) DO UPDATE SET
               disposition=CASE
-                WHEN origin_items.decision_code='legacy_ignored'
+                WHEN origin_items.decision_code IN ('legacy_ignored', 'manual_url')
                   OR (origin_items.decision_code='initial_seed'
                       AND COALESCE(excluded.decision_code, '')!='bootstrap_all')
                 THEN origin_items.disposition ELSE excluded.disposition END,
               decision_code=CASE
-                WHEN origin_items.decision_code='legacy_ignored'
+                WHEN origin_items.decision_code IN ('legacy_ignored', 'manual_url')
                   OR (origin_items.decision_code='initial_seed'
                       AND COALESCE(excluded.decision_code, '')!='bootstrap_all')
                 THEN origin_items.decision_code ELSE excluded.decision_code END,
               decision_reason=CASE
-                WHEN origin_items.decision_code='legacy_ignored'
+                WHEN origin_items.decision_code IN ('legacy_ignored', 'manual_url')
                   OR (origin_items.decision_code='initial_seed'
                       AND COALESCE(excluded.decision_code, '')!='bootstrap_all')
                 THEN origin_items.decision_reason ELSE excluded.decision_reason END,
@@ -4993,7 +4993,8 @@ class Store:
         return list(
             self.conn.execute(
                 """
-                SELECT o.id, o.name, o.kind, o.managed_by, oi.disposition
+                SELECT o.id, o.name, o.kind, o.managed_by, oi.disposition,
+                  oi.decision_code
                 FROM origin_items oi JOIN origins o ON o.id=oi.origin_id
                 WHERE oi.media_id=? ORDER BY oi.first_seen_at, o.id
                 """,
@@ -5175,6 +5176,8 @@ class Store:
         if not video_id:
             raise ValueError(f"Could not extract YouTube video id from {url}")
         self._ensure_legacy_origin(feed_id, feed_name)
+        # Like a Panel request: skip the source filter and keep what is
+        # already known about the video.
         self.upsert_discovered(
             feed_id,
             MediaCandidate(
@@ -5182,9 +5185,11 @@ class Store:
                 content_kind="video",
                 external_id=video_id,
                 title=title or video_id,
-                url=url,
+                url=f"https://www.youtube.com/watch?v={video_id}",
                 published_at=None,
             ),
+            decision_code="manual_url",
+            preserve_existing=True,
         )
         return video_id
 

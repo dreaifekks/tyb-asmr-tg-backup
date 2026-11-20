@@ -27,6 +27,9 @@ asmr-tg-backup enqueue --config config.toml \
   https://www.youtube.com/watch?v=VIDEO_ID
 ```
 
+Like a single-video request from `/panel`, it skips the source filter and
+keeps the title and metadata of a video that is already known.
+
 Install or remove the native background service with:
 
 ```bash

@@ -25,6 +25,8 @@ asmr-tg-backup enqueue --config config.toml \
   https://www.youtube.com/watch?v=VIDEO_ID
 ```
 
+它和 `/panel` 里的单视频备份一样，不受来源过滤器影响；视频已经入库时保留原有标题和元数据。
+
 原生后台服务可以直接注册或注销：
 
 ```bash
