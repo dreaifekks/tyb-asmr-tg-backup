@@ -557,7 +557,7 @@ enabled = true
             service.store.upsert_origin(polled, managed_by="catalog")
 
             self.assertTrue(
-                service._origin_poll_configuration_is_current(service.store, polled)
+                service._origin_poll_start_is_current(service.store, polled, None)
             )
 
             service.store.upsert_origin(
@@ -565,13 +565,13 @@ enabled = true
                 managed_by="catalog",
             )
             self.assertFalse(
-                service._origin_poll_configuration_is_current(service.store, polled)
+                service._origin_poll_start_is_current(service.store, polled, None)
             )
 
             service.store.conn.execute("DELETE FROM origins WHERE id='yt'")
             service.store.conn.commit()
             self.assertFalse(
-                service._origin_poll_configuration_is_current(service.store, polled)
+                service._origin_poll_start_is_current(service.store, polled, None)
             )
 
             service.store.upsert_origin(
@@ -579,7 +579,7 @@ enabled = true
                 managed_by="catalog",
             )
             self.assertFalse(
-                service._origin_poll_configuration_is_current(service.store, polled)
+                service._origin_poll_start_is_current(service.store, polled, None)
             )
             service.store.close()
 
@@ -810,6 +810,39 @@ enabled = true
                 )
 
             self.assertIsNone(service.store.get_origin_checkpoint("asmr"))
+            self.assertTrue(service.store.origin_poll_due("asmr"))
+
+    def test_first_round_failure_does_not_postpone_a_backfill_requested_in_flight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.toml"
+            config_path.write_text(f'[app]\ndata_dir = "{tmp}"\n')
+            config = load_config(config_path)
+            config.sources.path.write_text(
+                'version = 1\nsource_filter = ""\n\n'
+                '[[origins]]\nid = "asmr"\nprovider = "youtube"\n'
+                'kind = "uploads"\nname = "ASMR"\nexternal_id = "UC123"\n'
+            )
+            service = BackupService(config)
+            self.addCleanup(service.close)
+            service.initialize()
+            origin = service.store.list_origins()[0]
+
+            def discover(polled, _checkpoint):
+                other = Store(config.db_path)
+                try:
+                    other.upsert_origin(replace(polled, bootstrap="all"), managed_by="catalog")
+                finally:
+                    other.close()
+                raise SourceError("HTTP 503", code="http_503")
+
+            adapter = mock.Mock()
+            adapter.discover.side_effect = discover
+            with mock.patch.object(service.sources, "get", return_value=adapter):
+                service._poll_origin(
+                    origin,
+                    *service._compiled_source_filter(service.store),
+                )
+
             self.assertTrue(service.store.origin_poll_due("asmr"))
 
     def test_source_filter_defaults_to_case_insensitive_asmr(self):

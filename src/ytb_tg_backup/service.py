@@ -34,7 +34,7 @@ from .source_filter import (
     format_source_filter,
     text_matches_source_filter,
 )
-from .source_catalog import SourceCatalogManager, normalized_source_identity
+from .source_catalog import SourceCatalogManager
 from .sources import (
     SourceError,
     SourceRegistry,
@@ -1582,32 +1582,6 @@ class BackupService:
     def _origin_seed_content_kind(self, origin: Origin) -> str | None:
         return self.runtime.providers.seed_content_kind(origin)
 
-    def _origin_poll_configuration_is_current(
-        self,
-        store: Store,
-        polled_origin: Origin,
-    ) -> bool:
-        current = next(
-            (
-                origin
-                for origin in store.list_origins()
-                if origin.id == polled_origin.id
-            ),
-            None,
-        )
-        if current is None or not current.enabled:
-            return False
-        try:
-            return normalized_source_identity(
-                current,
-                self.runtime.providers,
-            ) == normalized_source_identity(
-                polled_origin,
-                self.runtime.providers,
-            )
-        except (SourceError, ValueError):
-            return False
-
     def _record_origin_poll_failure(
         self,
         store: Store,
@@ -1620,10 +1594,7 @@ class BackupService:
     ) -> bool:
         """Record a backoff unless the origin or its cursor changed in flight."""
         with store.write_transaction():
-            if not (
-                self._origin_poll_configuration_is_current(store, origin)
-                and store.get_origin_checkpoint(origin.id) == checkpoint
-            ):
+            if not self._origin_poll_start_is_current(store, origin, checkpoint):
                 self.logger.info(
                     "discarded stale origin poll failure after configuration change "
                     "origin=%s provider=%s",
@@ -1648,13 +1619,28 @@ class BackupService:
         checkpoint: str | None,
     ) -> bool:
         """Whether the origin, filter and cursor a round used are unchanged."""
+        return (
+            self._origin_poll_start_is_current(store, polled_origin, checkpoint)
+            and self._compiled_source_filter(store)[0] == source_filter_pattern
+        )
+
+    @staticmethod
+    def _origin_poll_start_is_current(
+        store: Store,
+        polled_origin: Origin,
+        checkpoint: str | None,
+    ) -> bool:
+        """Whether the origin and cursor a round started from are unchanged.
+
+        Comparing the whole origin also catches a backfill request on a first
+        round, where the cleared cursor was already empty.
+        """
         current = next(
             (origin for origin in store.list_origins() if origin.id == polled_origin.id),
             None,
         )
         return (
             current == polled_origin
-            and self._compiled_source_filter(store)[0] == source_filter_pattern
             and store.get_origin_checkpoint(polled_origin.id) == checkpoint
         )
 
